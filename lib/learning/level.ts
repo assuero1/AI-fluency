@@ -1,3 +1,4 @@
+import { translateUi, type InterfaceLocale } from "@talkito/contracts";
 // Nível real: derivado de domínio mensurável (palavras consolidadas no SRS +
 // fluência média medida pela IA). Substitui a barra estática fake.
 export type LevelDetail = {
@@ -18,16 +19,18 @@ const STAGE_TARGETS: Record<string, StageTarget> = {
 const CONSOLIDATED_WEIGHT = 0.7;
 const FLUENCY_WEIGHT = 0.3;
 
-export function computeLevelProgress(input: { level: string; wordsConsolidated: number; avgFluency: number | null; xpTotal: number }): LevelDetail {
+export function computeLevelProgress(input: { level: string; wordsConsolidated: number; avgFluency: number | null; xpTotal: number; locale?: InterfaceLocale }): LevelDetail {
+  const locale = input.locale ?? "pt-BR";
   const stage = STAGE_TARGETS[input.level] ?? STAGE_TARGETS["Iniciante"];
+  const nextLabel = translateUi(locale, stage.next === "Avançado" ? "choice.level.advanced" : "choice.level.intermediate");
   const consolidatedRatio = Math.min(1, Math.max(0, input.wordsConsolidated) / stage.consolidated);
 
   if (input.avgFluency === null || input.avgFluency === undefined) {
     return {
       code: stage.code,
-      label: stage.next,
+      label: nextLabel,
       percent: Math.round(consolidatedRatio * 70),
-      missing: "Conclua uma conversa para medir sua fluência."
+      missing: translateUi(locale, "server.level.measure")
     };
   }
 
@@ -38,7 +41,7 @@ export function computeLevelProgress(input: { level: string; wordsConsolidated: 
   const missing = complete
     ? null
     : missingWords > 0
-      ? `Faltam ~${missingWords} palavra${missingWords === 1 ? "" : "s"} consolidada${missingWords === 1 ? "" : "s"} para ${stage.next}.`
-      : `Suba a fluência média para ${stage.fluency}/10 para ${stage.next}.`;
-  return { code: stage.code, label: stage.next, percent, missing };
+      ? translateUi(locale, "server.level.words", { count: missingWords, level: nextLabel })
+      : translateUi(locale, "server.level.fluency", { score: String(stage.fluency), level: nextLabel });
+  return { code: stage.code, label: nextLabel, percent, missing };
 }

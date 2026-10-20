@@ -1,0 +1,11 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';import {context,directory} from './audit-mobile-round12-context.mjs';
+const c=await context(),test=JSON.parse(fs.readFileSync(`${directory}/emulator-case.json`,'utf8'));
+const before=c.unwrap(await c.db.from('words').select('id,total_uses').eq('user_id',c.manifest.userId).eq('language_profile_id',test.profileId));
+const response=await c.api(`/api/conversations/${test.conversationId}/vocabulary/candidates`,'POST',{vocabularyModel:'surface-v1',newCandidateIds:['user:corazon','user:esta'],includeNewSenses:false,retryUnresolved:process.argv.includes('--retry')});assert.equal(response.status,200);
+const timing=c.requests.at(-1).serverTiming;
+const noLexicalAi=!/vocabulary_(analysis|verify|recheck);/.test(timing??'');
+const after=c.unwrap(await c.db.from('words').select('id,total_uses').eq('user_id',c.manifest.userId).eq('language_profile_id',test.profileId));
+assert.deepEqual([...before].sort((a,b)=>a.id.localeCompare(b.id)),[...after].sort((a,b)=>a.id.localeCompare(b.id)));
+assert.ok(response.data.groups.every(group=>!group.eligible));
+c.write(process.argv.includes('--retry')?'reload-warm':'reload-check',{requests:c.requests,noLexicalAi,countsUnchanged:true,incorrectStillIneligible:true,cacheWindow:'Same conversation/context; pending results have a short TTL and can be rechecked after expiry.'});
+console.log(JSON.stringify({status:response.status,noLexicalAi,countsUnchanged:true}));

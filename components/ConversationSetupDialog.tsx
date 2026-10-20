@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { SpiralSpinner } from "./SpiralSpinner";
 import { TalkitoIcon } from "./TalkitoIcon";
+import { useUiLanguage } from "./LanguageProvider";
 
 export type ConversationStartDraft = {
   title?: string;
@@ -29,6 +30,7 @@ const MODES = ["conversation", "simulation"] as const;
 type InteractionMode = (typeof MODES)[number];
 
 export function ConversationSetupDialog({ busy, draft, onCancel, onConfirm }: ConversationSetupDialogProps) {
+  const { t } = useUiLanguage();
   const freeConversation = draft.mode === "free_conversation";
   const [interactionMode, setInteractionMode] = useState<InteractionMode>(freeConversation ? "conversation" : "conversation");
   const [goalEnabled, setGoalEnabled] = useState(false);
@@ -66,15 +68,15 @@ export function ConversationSetupDialog({ busy, draft, onCancel, onConfirm }: Co
       titleId="conversation-setup-title"
     >
       <TalkitoIcon name="listening-bubble" size={28} />
-      <h2 id="conversation-setup-title" className="section-title">Configurar prática</h2>
+      <h2 id="conversation-setup-title" className="section-title">{t('wu.setup.title')}</h2>
       <p className="row-meta" id="conversation-setup-description">
-        Tema: <strong>{draft.title?.trim() || "Conversa livre"}</strong>
+        {t('wu.setup.topic')} <strong>{draft.title?.trim() || t('home.freeConversation')}</strong>
       </p>
 
       <div className="conversation-setup">
-        <div className="field-label">Como você quer praticar?</div>
+        <div className="field-label">{t('wu.setup.how')}</div>
         {freeConversation ? (
-          <p className="row-meta">Conversa livre usa o modo conversa.</p>
+          <p className="row-meta">{t('wu.setup.freeMode')}</p>
         ) : null}
         <div className="interaction-choice-grid">
           {MODES.map((mode, index) => {
@@ -93,11 +95,11 @@ export function ConversationSetupDialog({ busy, draft, onCancel, onConfirm }: Co
                 type="button"
               >
                 {mode === "conversation" ? <TalkitoIcon name="listening-bubble" size={20} /> : <TalkitoIcon name="users" size={20} />}
-                <span className="interaction-choice-title">{mode === "conversation" ? "Conversa" : "Simulação"}</span>
+                <span className="interaction-choice-title">{mode === "conversation" ? t('wu.setup.conversation') : t('chat.roleplay')}</span>
                 <span className="interaction-choice-help">
                   {mode === "conversation"
-                    ? "A IA conversa com você sobre o tema."
-                    : "A IA assume um papel da situação e você vive a cena."}
+                    ? t('chat.conversationModeDescription')
+                    : t('chat.roleplayModeDescription')}
                 </span>
               </button>
             );
@@ -116,13 +118,13 @@ export function ConversationSetupDialog({ busy, draft, onCancel, onConfirm }: Co
           />
           <span>
             <TalkitoIcon name="target" size={18} />
-            Definir meta de mensagens
+            {t('wu.setup.goal')}
           </span>
         </label>
 
         {goalEnabled ? (
           <div className="goal-input-row">
-            <label className="field-label" htmlFor="conversation-goal">Quantas mensagens você quer enviar?</label>
+            <label className="field-label" htmlFor="conversation-goal">{t('wu.setup.howMany')}</label>
             <input
               aria-invalid={showGoalError}
               className="field-input"
@@ -135,7 +137,7 @@ export function ConversationSetupDialog({ busy, draft, onCancel, onConfirm }: Co
                 setGoalTouched(false);
               }}
               onBlur={() => setGoalTouched(true)}
-              placeholder="1 a 50"
+              placeholder={t('wu.setup.range')}
               step={1}
               type="number"
               value={goalInput}
@@ -143,20 +145,20 @@ export function ConversationSetupDialog({ busy, draft, onCancel, onConfirm }: Co
           </div>
         ) : null}
         {showGoalError ? (
-          <div className="inline-error" role="alert">Use um número inteiro de 1 a 50.</div>
+          <div className="inline-error" role="alert">{t('wu.setup.invalid')}</div>
         ) : null}
       </div>
 
       <div className="modal-actions">
-        <button className="outline-button" disabled={busy} onClick={onCancel} type="button">Cancelar</button>
+        <button className="outline-button" disabled={busy} onClick={onCancel} type="button">{t('common.cancel')}</button>
         <button
           className="green-button"
           disabled={busy || (goalEnabled && !targetIsValid)}
           onClick={confirm}
           type="button"
         >
-          {busy ? <SpiralSpinner label="Preparando conversa..." size={16} /> : null}
-          {busy ? "Preparando..." : "Começar prática"}
+          {busy ? <SpiralSpinner label={t('wu.setup.preparing')} size={16} /> : null}
+          {busy ? t('wu.setup.preparing') : t('wu.setup.start')}
         </button>
       </div>
     </ModalDialog>

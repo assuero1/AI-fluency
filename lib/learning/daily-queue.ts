@@ -2,7 +2,7 @@ import type { TeableRecord } from "@/lib/supabase/client";
 import type { DailyQueueSummary } from "./flashcard-contracts";
 import { hashSeed, zonedDateTimeToUtc, zonedParts } from "./spaced-repetition";
 
-export const DAILY_SESSION_CAP = 30;
+export const DAILY_SESSION_CAP = 15;
 export const DEFAULT_NEW_CARDS_QUOTA = 10;
 export const MAX_NEW_CARDS_QUOTA = 50;
 
@@ -148,7 +148,7 @@ export function summarizeDailyQueue<W extends TeableRecord<DailyQueueWordFields>
   };
 }
 
-export function selectDifficultWords<T extends TeableRecord<DailyQueueWordFields>>(words: T[], cap = DAILY_SESSION_CAP): T[] {
+export function selectDifficultWords<T extends TeableRecord<DailyQueueWordFields>>(words: T[], cap = 30): T[] {
   return words
     .filter((word) => word.fields.review_state === "difficult" || Boolean(word.fields.leech_flagged_at))
     .sort((a, b) => Number(b.fields.lapse_count ?? 0) - Number(a.fields.lapse_count ?? 0) || dateValue(a.fields.review_due_at) - dateValue(b.fields.review_due_at))

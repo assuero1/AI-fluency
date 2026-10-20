@@ -8,7 +8,7 @@ export function CountUp({ value, suffix = "", className, durationMs = 900 }: Cou
   const [displayed, setDisplayed] = useState(0);
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setDisplayed(value); return; }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { queueMicrotask(() => setDisplayed(value)); return; }
     let frame = 0;
     const startedAt = performance.now();
     const tick = (now: number) => {

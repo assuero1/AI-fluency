@@ -11,6 +11,12 @@ export function normalizeConversationQuickAction(value: unknown): ConversationQu
   return conversationQuickActions.includes(value as ConversationQuickAction) ? (value as ConversationQuickAction) : null;
 }
 
-export function getConversationQuickActionPrompt(action: ConversationQuickAction) {
+export function getConversationQuickActionPrompt(action: ConversationQuickAction, nativeLanguageCode: NativeLanguageCode = "pt-BR") {
+  if (action === "explain") {
+    const language = { "pt-BR": "Portuguese", es: "Spanish", en: "English" }[nativeLanguageCode];
+    return `Explain your last response more clearly. Use ${language} for the explanation and include one short example in the target language.`;
+  }
   return prompts[action];
 }
+import type { NativeLanguageCode } from "@talkito/contracts";
+

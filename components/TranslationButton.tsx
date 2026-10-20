@@ -1,12 +1,18 @@
 "use client";
 
+import { interfaceLocaleFor, type NativeLanguageCode } from "@talkito/contracts";
 import { useState } from "react";
 import { Languages, Loader2, RotateCcw } from "lucide-react";
 import { requestTranslation } from "@/lib/learning/translation-request";
+import { useLearningFetch, useUiLanguage } from './LanguageProvider';
 
 type TranslationStatus = "idle" | "loading" | "ready" | "error";
 
-export function TranslationButton({ text, sourceLanguage }: { text: string; sourceLanguage?: string }) {
+export function TranslationButton({ text, sourceLanguage, conversationId, messageId, originalNativeLanguage }: { text: string; sourceLanguage?: string; conversationId?: string; messageId?: string; originalNativeLanguage?: NativeLanguageCode }) {
+  const { t, nativeLanguageCode: accountNative } = useUiLanguage();
+  const nativeLanguageCode = originalNativeLanguage ?? accountNative;
+  const locale = interfaceLocaleFor(nativeLanguageCode);
+  const fetch = useLearningFetch();
   const [status, setStatus] = useState<TranslationStatus>("idle");
   const [translation, setTranslation] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -20,7 +26,7 @@ export function TranslationButton({ text, sourceLanguage }: { text: string; sour
 
     setStatus("loading");
     try {
-      const translatedText = await requestTranslation(text, sourceLanguage);
+      const translatedText = await requestTranslation(text, sourceLanguage, { fetcher: fetch, conversationId, messageId });
       setTranslation(translatedText);
       setExpanded(true);
       setStatus("ready");
@@ -30,8 +36,8 @@ export function TranslationButton({ text, sourceLanguage }: { text: string; sour
   }
 
   const label = translation
-    ? expanded ? "Ocultar tradução" : "Mostrar tradução"
-    : status === "loading" ? "Traduzindo" : status === "error" ? "Tentar traduzir novamente" : "Traduzir";
+    ? expanded ? t('wu.translate.hide') : t('wu.translate.show')
+    : status === "loading" ? t('wu.translate.loading') : status === "error" ? t('wu.translate.retry') : t('wu.translate.action');
 
   return (
     <div className="translation-control">
@@ -46,11 +52,11 @@ export function TranslationButton({ text, sourceLanguage }: { text: string; sour
         {label}
       </button>
       {expanded && translation ? (
-        <p aria-live="polite" className="message-translation" lang="pt-BR">
-          <span>PT</span> {translation}
+        <p aria-live="polite" className="message-translation" lang={locale}>
+          <span>{nativeLanguageCode === 'pt-BR' ? 'PT' : nativeLanguageCode.toUpperCase()}</span> {translation}
         </p>
       ) : null}
-      {status === "error" ? <span aria-live="polite" className="sr-only">Não foi possível traduzir agora.</span> : null}
+      {status === "error" ? <span aria-live="polite" className="sr-only">{t('wu.translate.failed')}</span> : null}
     </div>
   );
 }

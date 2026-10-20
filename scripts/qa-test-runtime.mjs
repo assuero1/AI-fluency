@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { parseEnv } from "node:util";
 import net from "node:net";
 import path from "node:path";
 import { createChunks, stringToBase64URL } from "@supabase/ssr";
@@ -51,21 +52,24 @@ export async function startQaServer(port, envPath = ".env.qa.local", options = {
   const env = {
     ...process.env,
     ...readEnv(envPath),
+    ...(options.envOverrides ?? {}),
     PORT: String(port)
   };
   const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
+  const logFd = options.logPath ? fs.openSync(options.logPath, "a", 0o600) : null;
   const child = spawn(process.execPath, [nextBin, "start", "-p", String(port)], {
     env,
-    stdio: "ignore",
+    stdio: logFd === null ? "ignore" : ["ignore", logFd, logFd],
     detached: false
   });
+  if (logFd !== null) fs.closeSync(logFd);
   const baseUrl = `http://localhost:${port}`;
   const headers = options.headers ?? {};
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`QA server exited early with code ${child.exitCode}.`);
     try {
-      const response = await fetch(`${baseUrl}/api/settings/connections`, { headers });
+      const response = await fetch(`${baseUrl}${options.healthPath ?? "/api/settings/connections"}`, { headers });
       if (response.ok) return { child, baseUrl };
     } catch {
       // Keep polling until Next starts.
@@ -98,4 +102,12 @@ export async function stopQaServer(child) {
     new Promise((resolve) => setTimeout(() => resolve(false), 5_000))
   ]);
   if (!exited && child.exitCode === null) child.kill("SIGKILL");
+}
+
+// Real-provider checks inherit the established project routing, never stale QA endpoints.
+export function establishedQaProviderOverrides(env) {
+  const established = parseEnv(fs.readFileSync('.env.local', 'utf8'));
+  return Object.fromEntries([...new Set([...Object.keys(env), ...Object.keys(established)])]
+    .filter(key => /^(AI_|OPENROUTER_|DEEPINFRA_)/.test(key))
+    .map(key => [key, established[key] ?? '']));
 }

@@ -68,6 +68,7 @@ describe("word-hunting: selectHuntWords", () => {
         lemma: "learning-word",
         translation: "palavra em aprendizado",
         review_state: "learning",
+        total_uses: 0,
         forms_json: "[\"learning-word-form\"]"
       } as WordFields
     },
@@ -77,6 +78,7 @@ describe("word-hunting: selectHuntWords", () => {
         lemma: "difficult-word",
         translation: "palavra difícil",
         review_state: "difficult",
+        total_uses: 2,
         forms_json: "[]"
       } as WordFields
     },
@@ -86,6 +88,7 @@ describe("word-hunting: selectHuntWords", () => {
         lemma: "suspended-word",
         translation: "palavra suspensa",
         review_state: "suspended",
+        total_uses: 0,
         forms_json: "[]"
       } as WordFields
     }
@@ -108,6 +111,12 @@ describe("word-hunting: selectHuntWords", () => {
     });
     expect(selected.length).toBe(1);
     expect(selected[0].wordId).toBe("word-2");
+  });
+
+  it("não seleciona palavras por padrão e limita a escolha automática às palavras +0", async () => {
+    await expect(selectHuntWords(mockClient, "u1", "p1")).resolves.toEqual([]);
+    const selected = await selectHuntWords(mockClient, "u1", "p1", { count: 5, unusedOnly: true });
+    expect(selected.map((word) => word.wordId)).toEqual(["word-1"]);
   });
 });
 

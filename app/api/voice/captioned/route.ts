@@ -1,5 +1,6 @@
 import { handleApiError, jsonOk } from "@/lib/api/responses";
 import { prepareCaptionedSpeech } from "@/lib/kokoro/cache";
+import { prepareTransientSpeech, usesTransientAudioDelivery } from "@/lib/kokoro/transient-stream";
 import { getActiveTTSProvider } from "@/lib/tts/factory";
 import { normalizeSpeechLanguage } from "@/lib/kokoro/voices";
 
@@ -16,12 +17,15 @@ export async function POST(request: Request) {
     const format = body.format || provider.getOutputFormat();
     const speed = provider.getSpeed();
 
-    const result = await prepareCaptionedSpeech(body.text ?? "", {
+    const options = {
       voice,
       format,
       speed,
       languageCode: speechLanguage
-    });
+    };
+    const result = usesTransientAudioDelivery()
+      ? prepareTransientSpeech(body.text ?? "", options)
+      : await prepareCaptionedSpeech(body.text ?? "", options);
 
     return jsonOk({ ok: true, languageCode: speechLanguage, ...result }, {
       headers: { "Server-Timing": `speech;dur=${(performance.now() - started).toFixed(1)};desc="${result.cached ? "cache-hit" : "generated"}"` }

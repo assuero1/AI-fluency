@@ -40,6 +40,8 @@ const emailB = `iso-b-${stamp}@qa.local`;
 let userA;
 let userB;
 let wordId;
+const topicIds = [];
+const profileIds = [];
 
 try {
   userA = await createAuthUser(emailA, password);
@@ -77,12 +79,52 @@ try {
   const written = await writeB.json();
   if (Array.isArray(written) && written.length !== 0) throw new Error("ISOLATION FAIL: usuário B alterou word de A");
 
-  console.log(JSON.stringify({ ok: true }));
+  async function insert(table, fields) {
+    const response = await fetch(`${supabaseUrl}/rest/v1/${table}`, {
+      method: "POST", headers: { ...authedHeaders(tokenA), Prefer: "return=representation" },
+      body: JSON.stringify(fields)
+    });
+    if (!response.ok) throw new Error(`insert ${table} failed: ${response.status}`);
+    return (await response.json())[0].id;
+  }
+  for (const language_code of ["en", "es"]) {
+    profileIds.push(await insert("language_profiles", { user_id: userRecordA, language_code }));
+    topicIds.push(await insert("topics", { user_id: userRecordA, language_profile_id: profileIds.at(-1), title: `isolation-${stamp}-${language_code}`, source: "user_custom" }));
+  }
+  for (const [table, ids] of [["topics", topicIds], ["language_profiles", profileIds]]) {
+    for (const id of ids) {
+      for (const method of ["GET", "PATCH"]) {
+        const response = await fetch(`${supabaseUrl}/rest/v1/${table}?id=eq.${id}&select=id`, {
+          method, headers: { ...authedHeaders(tokenB), Prefer: "return=representation" },
+          ...(method === "PATCH" ? { body: JSON.stringify({ Name: "unauthorized" }) } : {})
+        });
+        if (!response.ok || (await response.json()).length !== 0) throw new Error(`ISOLATION FAIL: B ${method} ${table}`);
+      }
+    }
+  }
+  for (let index = 0; index < profileIds.length; index++) {
+    const response = await fetch(`${supabaseUrl}/rest/v1/topics?user_id=eq.${userRecordA}&language_profile_id=eq.${profileIds[index]}&select=id`, { headers: authedHeaders(tokenA) });
+    if (!response.ok) throw new Error(`scoped topic read failed: ${response.status}`);
+    const rows = await response.json();
+    if (rows.length !== 1 || rows[0].id !== topicIds[index]) throw new Error("ISOLATION FAIL: profile filter returned another profile's topic");
+  }
+  const forged = await fetch(`${supabaseUrl}/rest/v1/topics`, {
+    method: "POST", headers: authedHeaders(tokenB),
+    body: JSON.stringify({ user_id: userRecordA, language_profile_id: profileIds[0], title: "unauthorized" })
+  });
+  if (forged.status !== 403) throw new Error(`ISOLATION FAIL: forged topic ownership, status ${forged.status}`);
+  console.log(JSON.stringify({ ok: true, checked: ["words: cross-account read/update", "topics and profiles: cross-account read/update", "topics: cross-profile scoped reads", "topics: forged account insert"] }));
 } finally {
   // Cleanup: A's word first (service role), then both auth users; the
   // users.auth_user_id on delete cascade removes the public users rows.
   if (wordId) {
     await fetch(`${supabaseUrl}/rest/v1/words?id=eq.${wordId}`, { method: "DELETE", headers: adminHeaders });
+  }
+  for (const [table, ids] of [["topics", topicIds], ["language_profiles", profileIds]]) {
+    for (const id of ids) {
+      const response = await fetch(`${supabaseUrl}/rest/v1/${table}?id=eq.${id}`, { method: "DELETE", headers: adminHeaders });
+      if (!response.ok) throw new Error(`cleanup ${table} failed: ${response.status}`);
+    }
   }
   for (const id of [userA, userB]) {
     if (id) await fetch(`${supabaseUrl}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: adminHeaders });

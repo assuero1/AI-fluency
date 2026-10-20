@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { TTSConfigError } from "@/lib/tts/types";
 import { getEnv, getFirstEnv, maskSecret } from "@/lib/env";
 
@@ -44,7 +46,7 @@ export function getDeepInfraChatterboxConfig() {
     hasCustomTemperature: Boolean(rawTemp),
     hasCustomExaggeration: Boolean(rawExagg),
     hasCustomCfgWeight: Boolean(rawCfg),
-    cacheDir: getEnv("AUDIO_CACHE_DIR") ?? ".audio-cache",
+    cacheDir: getEnv("AUDIO_CACHE_DIR") ?? (getEnv("VERCEL") === "1" ? join(tmpdir(), ".audio-cache") : ".audio-cache"),
     cacheMaxMb: parsePositiveNumber(getEnv("AUDIO_CACHE_MAX_MB"), 200),
     cacheMaxAgeDays: parsePositiveNumber(getEnv("AUDIO_CACHE_MAX_AGE_DAYS"), 30)
   };

@@ -1,0 +1,29 @@
+appId: com.talkito.mobile.development
+env:
+  QA_USER_EMAIL: ${QA_USER_EMAIL}
+  QA_USER_PASSWORD: ${QA_USER_PASSWORD}
+---
+- runFlow: login.yaml
+- tapOn: "Palavras"
+- extendedWaitUntil:
+    visible: "Suas palavras"
+    timeout: 30000
+- assertVisible: "Buscar palavra ou tradução"
+- assertVisible: "Paginação de palavras"
+- assertVisible: "Próxima"
+- tapOn: "Próxima"
+- extendedWaitUntil:
+    visible: "Página 2 de 2"
+    timeout: 15000
+- assertVisible: "Anterior"
+- tapOn: "Anterior"
+- extendedWaitUntil:
+    visible: "Página 1 de 2"
+    timeout: 15000
+- tapOn: "Buscar palavra ou tradução"
+- inputText: "fixture"
+- tapOn: "Buscar"
+- extendedWaitUntil:
+    visible: "fixture"
+    timeout: 15000
+- assertNotVisible: "Paginação de palavras"

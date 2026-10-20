@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getEnv, maskSecret } from "@/lib/env";
 import { DEFAULT_KOKORO_VOICES } from "./voices";
 
@@ -23,7 +25,7 @@ export function getKokoroConfig() {
     speed: clampNumber(getEnv("KOKORO_SPEED"), 1.0, 0.25, 4),
     allowedVoices: parseList(getEnv("KOKORO_ALLOWED_VOICES"), Object.values(voicesByLanguage)),
     allowedFormats: parseList(getEnv("KOKORO_ALLOWED_FORMATS"), [outputFormat]).map((value) => value.toLowerCase()),
-    cacheDir: getEnv("AUDIO_CACHE_DIR") ?? ".audio-cache",
+    cacheDir: getEnv("AUDIO_CACHE_DIR") ?? (getEnv("VERCEL") === "1" ? join(tmpdir(), ".audio-cache") : ".audio-cache"),
     cacheMaxMb: parsePositiveNumber(getEnv("AUDIO_CACHE_MAX_MB"), 200),
     cacheMaxAgeDays: parsePositiveNumber(getEnv("AUDIO_CACHE_MAX_AGE_DAYS"), 30)
   };

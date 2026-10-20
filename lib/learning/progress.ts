@@ -1,5 +1,6 @@
+import { translateUi, interfaceLocaleFor, normalizeNativeLanguage, type NativeLanguageCode, type InterfaceLocale } from "@talkito/contracts";
+import { getLanguageRequest, getRequestLanguageContext, assertOriginalContentCompatibility } from './language-context';
 import { createTopic } from "./topics";
-import { plura } from "@/lib/plural";
 import { startConversation } from "./conversations";
 import type { ConversationFields, CorrectionFields, WordFields } from "./conversations";
 import type { DailyFeedbackFields } from "./home";
@@ -21,14 +22,16 @@ type ProgressError = {
 };
 
 type ProgressStrength = {
+  nativeLanguageCode?: NativeLanguageCode;
   title: string;
   meta: string;
   tone: "primary" | "info" | "warning";
 };
 
-export async function getProgressData() {
+export async function getProgressData(presentationLocale?: InterfaceLocale) {
   const client = getTeableClient();
   const user = await getSessionUser();
+  const locale = presentationLocale ?? interfaceLocaleFor(normalizeNativeLanguage(user.fields.native_language_code));
   const timeZone = resolveTimeZone(user.fields.timezone);
   const profile = await getActiveLanguageProfile(user);
   const scopeFilters = profile
@@ -46,6 +49,9 @@ export async function getProgressData() {
         client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters)
       ])
     : [[], [], [], [], []];
+  const request = await getLanguageRequest();
+  for (const feedback of feedbacks) assertOriginalContentCompatibility(request, feedback.fields.native_language_code);
+  for (const conversation of conversations) assertOriginalContentCompatibility(request, conversation.fields.native_language_code);
   const scopedConversations = conversations;
   const completedConversations = scopedConversations.filter((conversation) => conversation.fields.status === "completed");
   const scopedWords = words.filter(
@@ -78,26 +84,31 @@ export async function getProgressData() {
   // Mesma fonte única da Home: streak persistida (3 modalidades).
   const practiceStreak = await syncStreakForUser(user.id, { now, timeZone });
   const practice = getPracticeActivity(
-    [...completedConversations.map((conversation) => conversation.fields.ended_at || conversation.fields.started_at), ...completedFlashcards.map((session) => session.fields.ended_at || session.fields.started_at)],
+    [...completedConversations.map((conversation) => conversation.fields.ended_at || conversation.fields.started_at),
+      ...practiceSessions.filter((session) => session.fields.status === 'completed' && ['flashcards', 'new_words'].includes(session.fields.type))
+        .map((session) => session.fields.ended_at || session.fields.started_at)],
     { now, timeZone }
   );
   const strengths = buildStrengths({
     completedCount: completedConversations.length,
     totalWordUses: scopedWords.reduce((sum, word) => sum + Number(word.fields.total_uses ?? 0), 0),
     fluency: currentFluency || Number(latestFeedback?.fields.fluency_score ?? 0),
-    latestStrength: latestFeedback?.fields.strengths
-  });
-  const focus = buildWeeklyFocus(errors, latestFeedback, newWordsMonth);
+    latestStrength: latestFeedback?.fields.strengths,
+    latestStrengthNativeLanguage: latestFeedback?.fields.native_language_code ?? "pt-BR"
+  }, locale);
+  const focus = buildWeeklyFocus(errors, latestFeedback, newWordsMonth, locale);
 
   return {
     profile: {
-      languageName: profile?.fields.language_name ?? "Idioma ativo",
-      level: profile?.fields.level ?? "Ainda não definido",
+      languageCode: profile?.fields.language_code,
+      languageName: profile?.fields.language_name ?? translateUi(locale, "wu.profile.activeLanguage"),
+      level: profile?.fields.level ?? translateUi(locale, "server.progress.levelNotSet"),
       levelDetail: computeLevelProgress({
         level: profile?.fields.level ?? "",
         wordsConsolidated: scopedWords.filter((word) => word.fields.review_state === "review").length,
         avgFluency: (currentFluency || Number(latestFeedback?.fields.fluency_score ?? 0)) || null,
-        xpTotal: Number(user.fields.xp_total ?? 0)
+        xpTotal: Number(user.fields.xp_total ?? 0),
+        locale
       }),
       xpTotal: Number(user.fields.xp_total ?? 0),
       monthlyFluency: currentFluency || Number(latestFeedback?.fields.fluency_score ?? 0),
@@ -126,7 +137,7 @@ export async function getProgressData() {
         .filter((point) => point.value > 0 && point.date)
         .slice(0, 30)
         .reverse(),
-      weeklyWords: buildWeeklyWords(scopedWords, timeZone, now)
+      weeklyWords: buildWeeklyWords(scopedWords, timeZone, now, locale)
     }
   };
 }
@@ -134,12 +145,15 @@ export async function getProgressData() {
 function parseSessionFocus(value: string | undefined) { try { return JSON.parse(value || "{}") as { result?: { recoveredCards?: number } }; } catch { return {}; } }
 
 export async function startProgressFocusPractice() {
-  const progress = await getProgressData();
-  const title = `Foco da semana: ${progress.focus.title}`;
+  const user = await getSessionUser();
+  const profile = await getActiveLanguageProfile(user);
+  const locale = profile ? interfaceLocaleFor((await getRequestLanguageContext(user.fields, profile.fields)).nativeLanguageCode) : "pt-BR";
+  const progress = await getProgressData(locale);
+  const title = translateUi(locale, "server.progress.weeklyFocus", { focus: progress.focus.title });
   const reason = [
-    `Foco de aprendizagem: ${progress.focus.title}.`,
+    translateUi(locale, "server.progress.learningFocus", { focus: progress.focus.title }),
     progress.focus.reason,
-    "Conduza uma conversa curta no idioma alvo, peça exemplos naturais e corrija este ponto de forma clara."
+    translateUi(locale, "server.progress.focusInstruction")
   ].join(" ");
   const created = await createTopic({
     title,
@@ -204,59 +218,62 @@ function buildStrengths(input: {
   totalWordUses: number;
   fluency: number;
   latestStrength?: string;
-}): ProgressStrength[] {
+  latestStrengthNativeLanguage?: NativeLanguageCode;
+}, locale: InterfaceLocale = "pt-BR"): ProgressStrength[] {
   const strengths: ProgressStrength[] = [];
   if (input.completedCount > 0) {
     strengths.push({
-      title: "Consistência de prática",
-      meta: `${plura(input.completedCount, "conversa concluída", "conversas concluídas")} no seu histórico.`,
+      title: translateUi(locale, "server.progress.consistency"),
+      meta: translateUi(locale, "server.progress.conversations", { count: input.completedCount }),
       tone: "primary"
     });
   }
   if (input.totalWordUses > 0) {
     strengths.push({
-      title: "Vocabulário em uso",
-      meta: `${plura(input.totalWordUses, "uso de palavras registrado", "usos de palavras registrados")} em conversas.`,
+      title: translateUi(locale, "server.progress.vocabulary"),
+      meta: translateUi(locale, "server.progress.wordUses", { count: input.totalWordUses }),
       tone: "info"
     });
   }
   if (input.fluency >= 7) {
     strengths.push({
-      title: "Fluidez em evolução",
-      meta: input.latestStrength || `Fluidez recente: ${input.fluency}/10.`,
+      title: translateUi(locale, "server.progress.fluency"),
+      nativeLanguageCode: input.latestStrength ? input.latestStrengthNativeLanguage : undefined,
+      meta: input.latestStrength || translateUi(locale, "server.progress.fluencyScore", { score: String(input.fluency) }),
       tone: "warning"
     });
   }
   return strengths.length
     ? strengths.slice(0, 3)
-    : [{ title: "Primeira evidência a caminho", meta: "Conclua uma conversa para gerar seu panorama de fluência.", tone: "primary" }];
+    : [{ title: translateUi(locale, "server.progress.firstEvidence"), meta: translateUi(locale, "server.progress.firstDescription"), tone: "primary" }];
 }
 
-function buildWeeklyFocus(errors: ProgressError[], feedback: TeableRecord<DailyFeedbackFields> | null, newWordsMonth: number) {
+function buildWeeklyFocus(errors: ProgressError[], feedback: TeableRecord<DailyFeedbackFields> | null, newWordsMonth: number, locale: InterfaceLocale = "pt-BR") {
   const mainError = errors[0];
   if (mainError) {
     const example = mainError.example?.original && mainError.example.corrected
-      ? ` Exemplo recente: “${mainError.example.original}” → “${mainError.example.corrected}”.`
+      ? translateUi(locale, "server.progress.recentExample", { original: mainError.example.original, corrected: mainError.example.corrected })
       : "";
     return {
-      title: `${errorLabel(mainError.type)} em contexto`,
-      detail: `${plura(mainError.count, "correção desse tipo", "correções desse tipo")} nos últimos 30 dias.`,
-      reason: `Retome ${errorLabel(mainError.type).toLocaleLowerCase()} com frases naturais e uma nova tentativa.${example}`,
+      title: translateUi(locale, "server.progress.errorContext", { error: errorLabel(mainError.type, locale) }),
+      detail: translateUi(locale, "server.progress.corrections", { count: mainError.count }),
+      reason: translateUi(locale, "server.progress.errorPractice", { error: errorLabel(mainError.type, locale).toLocaleLowerCase(locale), example }),
       source: "recurring_error"
     };
   }
   if (feedback?.fields.recommended_focus) {
     return {
+      nativeLanguageCode: feedback.fields.native_language_code ?? "pt-BR",
       title: shortText(feedback.fields.recommended_focus, 58),
-      detail: "Foco indicado no seu feedback mais recente.",
+      detail: translateUi(locale, "server.progress.feedbackFocus"),
       reason: feedback.fields.recommended_focus,
       source: "daily_feedback"
     };
   }
   return {
-    title: "Use seu vocabulário recente",
-    detail: `${plura(newWordsMonth, "palavra nova registrada", "palavras novas registradas")} neste mês.`,
-    reason: "Converse usando palavras novas em frases mais completas e naturais.",
+    title: translateUi(locale, "server.progress.recentVocabulary"),
+    detail: translateUi(locale, "server.progress.newWords", { count: newWordsMonth }),
+    reason: translateUi(locale, "server.progress.vocabularyReason"),
     source: "vocabulary"
   };
 }
@@ -268,7 +285,7 @@ function average(values: number[]) {
 }
 
 // Palavras novas por semana: 8 baldes de 7 dias terminando hoje (fuso local).
-function buildWeeklyWords(words: TeableRecord<WordFields>[], timeZone: string, now: Date) {
+function buildWeeklyWords(words: TeableRecord<WordFields>[], timeZone: string, now: Date, locale: InterfaceLocale = "pt-BR") {
   const today = new Date(`${dateKeyInTimeZone(now, timeZone)}T12:00:00Z`);
   const weeks = Array.from({ length: 8 }, (_, index) => {
     const end = new Date(today);
@@ -276,17 +293,18 @@ function buildWeeklyWords(words: TeableRecord<WordFields>[], timeZone: string, n
     const start = new Date(end);
     start.setUTCDate(start.getUTCDate() - 6);
     return {
-      label: new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "short", timeZone: "UTC" }).format(start),
-      start: start.getTime(),
-      end: end.getTime() + 24 * 60 * 60 * 1000 - 1,
+      label: new Intl.DateTimeFormat(locale, { day: "2-digit", month: "short", timeZone: "UTC" }).format(start),
+      start: start.toISOString().slice(0, 10),
+      end: end.toISOString().slice(0, 10),
       value: 0
     };
   }).reverse();
   for (const word of words) {
     if (!word.fields.first_used_at) continue;
-    const time = new Date(word.fields.first_used_at).getTime();
-    if (Number.isNaN(time)) continue;
-    const week = weeks.find((candidate) => time >= candidate.start && time <= candidate.end);
+    const timestamp = new Date(word.fields.first_used_at);
+    if (Number.isNaN(timestamp.getTime())) continue;
+    const day = dateKeyInTimeZone(timestamp, timeZone);
+    const week = weeks.find((candidate) => day >= candidate.start && day <= candidate.end);
     if (week) week.value += 1;
   }
   return weeks.map(({ label, value }) => ({ label, value }));
@@ -322,18 +340,10 @@ function shiftMonth(value: string, offset: number, _timeZone: string) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-function errorLabel(type: string) {
-  const labels: Record<string, string> = {
-    grammar: "Gramática",
-    vocabulary: "Vocabulário",
-    pronunciation: "Pronúncia",
-    tense: "Tempos verbais",
-    preposition: "Preposições",
-    word_order: "Ordem das palavras",
-    naturalness: "Naturalidade",
-    spelling: "Ortografia"
-  };
-  return labels[type] ?? type;
+function errorLabel(type: string, locale: InterfaceLocale = 'pt-BR') {
+ const labels = { grammar: 'server.progress.grammar', vocabulary: 'server.progress.vocabularyError', pronunciation: 'server.progress.pronunciation', tense: 'server.progress.tense', preposition: 'server.progress.preposition', word_order: 'server.progress.word_order', naturalness: 'server.progress.naturalness', spelling: 'server.progress.spelling' } as const;
+ const key = labels[type as keyof typeof labels];
+ return key ? translateUi(locale, key) : type;
 }
 
 function shortText(value: string, maxLength: number) {

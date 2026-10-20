@@ -2,6 +2,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const migration = readFileSync("supabase/migrations/0007_new_words_session.sql", "utf8");
+const topicSourceMigration = readFileSync(
+  "supabase/migrations/20260922124840_allow_new_words_topic_source.sql",
+  "utf8"
+);
 
 describe("new words session schema contract", () => {
   it("extends practice_sessions.type with new_words", () => {
@@ -18,5 +22,10 @@ describe("new words session schema contract", () => {
   });
   it("adds judgment_json to flashcard_attempts", () => {
     expect(migration).toMatch(/add column if not exists judgment_json jsonb/);
+  });
+  it("allows a new-words lesson to create its conversation topic", () => {
+    expect(topicSourceMigration).toMatch(/drop constraint if exists topics_source_check/);
+    expect(topicSourceMigration).toMatch(/add constraint topics_source_check/);
+    expect(topicSourceMigration).toMatch(/'new_words'/);
   });
 });

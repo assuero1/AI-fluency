@@ -1,3 +1,4 @@
+import { newSpellingCredit } from './new-word-metrics';
 // Missões diárias: 3 por dia, determinísticas por usuário+data (mesma técnica
 // de hash do interleave da fila do SRS), avaliadas a partir de dados que o app
 // já grava — sem novo rastreamento. `xpAward` é pago por lib/learning/xp.ts.
@@ -5,6 +6,7 @@ import { getTeableClient, type TeableRecord } from "@/lib/supabase/client";
 import { hashSeed } from "./spaced-repetition";
 import { summarizeDailyQueue, type DailyQueueSessionFields, type DailyQueueWordFields } from "./daily-queue";
 import { dateKeyInTimeZone } from "./tz";
+import { translateUi, type InterfaceLocale, FLASHCARD_QUEST_CATALOG, FLASHCARD_QUESTS_PER_DAY } from "@talkito/contracts";
 
 export type Quest = {
   key: string;
@@ -37,16 +39,25 @@ type QuestDefinition = {
 
 // Elegibilidade é CONSTANTE por dia: dependências de estado mutável do dia
 // faziam o top-3 sortear de novo no meio do dia (missão em progresso sumia).
-const CATALOG: QuestDefinition[] = [
-  { key: "finish_conversation", title: "Finalize 1 conversa", target: 1, xpAward: 10, eligible: () => true, progress: (input) => input.conversationsToday },
-  { key: "finish_training", title: "Conclua 1 treino de cards", target: 1, xpAward: 10, eligible: () => true, progress: (input) => input.flashcardsToday },
-  { key: "sharp_training", title: "Tire 80%+ num treino", target: 80, xpAward: 15, eligible: () => true, progress: (input) => input.bestFlashcardScoreToday },
-  { key: "learn_words", title: "Aprenda 3 palavras novas", target: 3, xpAward: 10, eligible: () => true, progress: (input) => input.newWordsToday },
-  { key: "practice_minutes", title: "Pratique 15 minutos", target: 15, xpAward: 15, eligible: () => true, progress: (input) => Math.min(input.minutesToday, 15) },
-  { key: "clear_queue", title: "Zere a fila de revisão de hoje", target: 1, xpAward: 15, eligible: () => true, progress: (input) => (input.queueSessionCardCount === 0 && input.flashcardsToday > 0 ? 1 : 0) }
-];
+type QuestKey = typeof FLASHCARD_QUEST_CATALOG[number]["key"];
+const questTitles: Record<QuestKey, string> = {
+  finish_conversation: "Finalize 1 conversa", finish_training: "Conclua 1 treino de cards",
+  sharp_training: "Tire 80%+ num treino", learn_words: "Aprenda 3 palavras novas",
+  practice_minutes: "Pratique 15 minutos", clear_queue: "Zere a fila de revisão de hoje",
+};
+const questProgress: Record<QuestKey, (input: DailyQuestInputs) => number> = {
+  finish_conversation: (input) => input.conversationsToday,
+  finish_training: (input) => input.flashcardsToday,
+  sharp_training: (input) => input.bestFlashcardScoreToday,
+  learn_words: (input) => input.newWordsToday,
+  practice_minutes: (input) => Math.min(input.minutesToday, 15),
+  clear_queue: (input) => input.queueSessionCardCount === 0 && input.flashcardsToday > 0 ? 1 : 0,
+};
+const CATALOG: QuestDefinition[] = FLASHCARD_QUEST_CATALOG.map((definition) => ({
+  ...definition, title: questTitles[definition.key], eligible: () => true, progress: questProgress[definition.key],
+}));
 
-const QUESTS_PER_DAY = 3;
+const QUESTS_PER_DAY = FLASHCARD_QUESTS_PER_DAY;
 
 // Snapshot do dia local de um aluno, a partir dos registros já carregados
 // (conversas + practice_sessions). Usado pela Home e pelos hooks de XP.
@@ -64,7 +75,7 @@ export type DayPracticeSummary = {
 };
 
 type DayConversationFields = { status?: string; ended_at?: string; started_at?: string; duration_seconds?: number };
-type DaySessionFields = { status?: string; type?: string; ended_at?: string; started_at?: string; duration_seconds?: number; selected_word_count?: number; focus?: string };
+type DaySessionFields = { status?: string; type?: string; ended_at?: string; started_at?: string; duration_seconds?: number; selected_word_count?: number; configuration_json?: string; focus?: string };
 
 export function summarizeDayPractice(input: {
   userId: string;
@@ -103,7 +114,7 @@ export function summarizeDayPractice(input: {
   }, 0);
   const newWordsToday = sessionsToday
     .filter((session) => session.fields.type === "new_words")
-    .reduce((sum, session) => sum + Math.max(0, Number(session.fields.selected_word_count ?? 0)), 0);
+    .reduce((sum, session) => sum + newSpellingCredit(session.fields), 0);
   const minutesToday = Math.round((conversationSecondsToday + flashcardSecondsToday + newWordsSecondsToday) / 60);
   const queue = summarizeDailyQueue(input.words, input.sessions as Array<TeableRecord<DailyQueueSessionFields>>, { userId: input.userId, profileId: input.profileId }, { quota: input.quota, timeZone: input.timeZone });
 
@@ -160,7 +171,7 @@ export async function collectQuestInputs(userId: string, profileId: string, time
   return toQuestInputs(summary, userId);
 }
 
-export function buildDailyQuests(input: DailyQuestInputs): Quest[] {
+export function buildDailyQuests(input: DailyQuestInputs, locale: InterfaceLocale = "pt-BR"): Quest[] {
   return CATALOG
     .filter((definition) => definition.eligible(input))
     .map((definition) => ({ definition, sort: hashSeed(`${input.userId}:${input.dayStamp}:${definition.key}`) }))
@@ -170,7 +181,7 @@ export function buildDailyQuests(input: DailyQuestInputs): Quest[] {
       const progress = Math.min(definition.progress(input), definition.target);
       return {
         key: definition.key,
-        title: definition.title,
+        title: translateUi(locale, `server.quest.${definition.key as QuestKey}`),
         target: definition.target,
         progress,
         complete: progress >= definition.target,

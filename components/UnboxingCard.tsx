@@ -7,6 +7,7 @@ import { vibrate } from "@/lib/client/haptics";
 import { burstConfetti } from "@/lib/client/confetti";
 import { VoiceButton } from "./VoiceButton";
 import { TalkitoIcon, type TalkitoIconName } from "./TalkitoIcon";
+import { useUiLanguage } from './LanguageProvider';
 
 const RARITY_ICON_MAP: Record<WordRarity, TalkitoIconName> = {
   essential: "badge-essential",
@@ -31,6 +32,7 @@ export function UnboxingCard({
   onFlip,
   languageCode
 }: UnboxingCardProps) {
+  const { t } = useUiLanguage();
   function handleCardFlip() {
     if (flipped) return;
     onFlip();
@@ -51,7 +53,7 @@ export function UnboxingCard({
       <div className="unboxing-card-inner">
         {/* Frente selada */}
         <div
-          aria-label={`Carta ${index + 1}: toque para descobrir a palavra nova`}
+          aria-label={t('wu.misc.cardA11y', { index: String(index + 1) })}
           className="unboxing-card-front"
           onClick={handleCardFlip}
           onKeyDown={handleKeyDown}
@@ -61,16 +63,16 @@ export function UnboxingCard({
           <div className="unboxing-front-icon" aria-hidden="true">
             <TalkitoIcon name="sparkles" size={28} />
           </div>
-          <span className="eyebrow">Carta {index + 1}</span>
-          <strong className="row-title">Toque para descobrir</strong>
-          <span className="row-meta">Palavra nova para você</span>
+          <span className="eyebrow">{t('wu.misc.cardLabel', { index: String(index + 1) })}</span>
+          <strong className="row-title">{t('wu.misc.revealCard')}</strong>
+          <span className="row-meta">{t('wu.misc.newCard')}</span>
         </div>
 
         {/* Verso revelado */}
         <div className="unboxing-card-back" aria-live="polite">
           <div className={rarity.badgeClass}>
             <TalkitoIcon name={RARITY_ICON_MAP[rarity.rarity]} size={16} />
-            <span>{rarity.label}</span>
+            <span>{t(({ essential: 'wu.misc.rarityEssential', native_expression: 'wu.misc.rarityNative', power_word: 'wu.misc.rarityPower' } as const)[rarity.rarity])}</span>
           </div>
           <h3 className="unboxing-word-lemma">{word.lemma}</h3>
           <p className="unboxing-word-translation">{word.translation}</p>
@@ -78,7 +80,7 @@ export function UnboxingCard({
             <VoiceButton
               compact
               languageCode={languageCode}
-              label="Ouvir pronúncia"
+              label={t('wu.words.listen')}
               text={word.lemma}
             />
           ) : null}

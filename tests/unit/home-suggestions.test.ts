@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSuggestions } from "../../lib/learning/home";
+import { buildSuggestions, countAvailablePracticeWords } from "../../lib/learning/home";
 
 describe("Home suggestions", () => {
   it("shows an honest empty state instead of invented recommendations", () => {
@@ -52,5 +52,22 @@ describe("Home suggestions", () => {
     ], { dueCount: 3, newCount: 2 });
 
     expect(suggestions[0]).toMatchObject({ source: "weak_words", meta: "Hoje: 3 revisões + 2 novas na sua fila." });
+  });
+
+  it("counts only learned words with no conversation uses", () => {
+    const word = (id: string, lemma: string, totalUses: number, reviewState = "new") => ({
+      id,
+      fields: {
+        user_id: "user-1", language_profile_id: "profile-1", lemma, display_text: lemma,
+        translation: lemma, part_of_speech: "noun", familiarity_score: 0, total_uses: totalUses,
+        last_used_at: "", first_used_at: "", review_due_at: "", review_state: reviewState,
+      },
+    });
+    expect(countAvailablePracticeWords([
+      word("unused", "fresh", 0),
+      word("used", "known", 2),
+      word("suspended", "paused", 0, "suspended"),
+      word("invalid", "", 0),
+    ])).toBe(1);
   });
 });

@@ -118,6 +118,20 @@ To run the current static PWA foundation:
 5. Run `npm run dev`.
 6. Open `http://localhost:3000`.
 
+## Mobile client
+
+O novo cliente Android/iOS está em [`mobile/`](mobile/). Ele usa React Native e
+Expo SDK 57, enquanto este projeto Next.js continua servindo o web e a API. A
+prova técnica atual cobre sessão Supabase segura, autenticação Bearer, ditado,
+TTS, seleção de palavras e inicialização de compras.
+
+Consulte [`docs/mobile/baseline.md`](docs/mobile/baseline.md),
+[`docs/mobile/api-contracts.md`](docs/mobile/api-contracts.md) e
+[`docs/mobile/probe-runbook.md`](docs/mobile/probe-runbook.md) antes de gerar um
+development build. O lançamento inicial será Android; consulte também
+[`docs/mobile/android-first-release.md`](docs/mobile/android-first-release.md).
+Identificadores e contas definitivos ainda não foram registrados nas lojas.
+
 If more than one non-empty user exists and `AI_FLUENCY_USER_ID` is absent, the server refuses to guess. See [Personal user and learning scope](docs/USER_SCOPE_MIGRATION.md).
 
 For production deployment and the privacy boundary of this personal MVP, read [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -125,3 +139,71 @@ For production deployment and the privacy boundary of this personal MVP, read [d
 ## Design References
 
 The screens in `assets/screens` are the visual contract for implementation. The generated images are references, not code. The only intentional correction is the bottom nav standardization described above.
+
+## API de texto: DeepInfra direta ou OpenRouter
+
+A seleção acontece no backend. Use `AI_MODEL_SOURCE=env` para controlar o modelo
+pelas variáveis e bloquear a troca na página Conexões. O padrão `settings` mantém
+o modelo salvo no app como prioridade sobre o env, quando compatível com a API ativa.
+As chaves e a política são exclusivas do servidor; nunca use `NEXT_PUBLIC_`.
+
+Para manter os dois perfis e alternar somente `AI_PROVIDER`, configure:
+
+```dotenv
+AI_PROVIDER=deepinfra
+AI_MODEL_SOURCE=env
+AI_BASE_URL=
+AI_API_KEY=
+AI_CHAT_MODEL=
+DEEPINFRA_API_KEY=replace-with-deepinfra-key
+DEEPINFRA_AI_MODEL=deepseek-ai/DeepSeek-V4-Flash
+DEEPINFRA_AI_SERVICE_TIER=priority
+OPENROUTER_API_KEY=replace-with-openrouter-key
+OPENROUTER_AI_MODEL=xiaomi/mimo-v2.6-flash:nitro
+OPENROUTER_PROVIDERS=
+OPENROUTER_ONLY_PROVIDERS=
+OPENROUTER_AI_FALLBACKS=
+OPENROUTER_ALLOW_FALLBACKS=true
+OPENROUTER_REQUIRE_PARAMETERS=true
+OPENROUTER_PROVIDER_SORT=
+```
+
+Confira o ID de modelo e os slugs no catálogo OpenRouter antes de ativar; os nomes
+são diferentes dos usados na DeepInfra. Disponibilidade do modelo não garante
+suporte aos parâmetros JSON/raciocínio em todos os provedores.
+
+- `OPENROUTER_PROVIDERS`: lista separada por vírgulas, em ordem; aceita variantes
+  como `provedor/endpoint`, elimina duplicatas e rejeita segmentos vazios.
+- `OPENROUTER_ONLY_PROVIDERS`: lista explícita de provedores permitidos; funciona
+  com fallback habilitado. Para Relace → Baidu, defina esta variável e
+  `OPENROUTER_PROVIDERS` como `relace/fp4,baidu/fp8`.
+- `OPENROUTER_ALLOW_FALLBACKS=false` (padrão): desliga fallback e, sem allowlist
+  explícita, restringe à lista de preferência. `true`: habilita fallback **do mesmo
+  modelo**, limitado a `OPENROUTER_ONLY_PROVIDERS` quando preenchida.
+  Não existe troca automática de modelo ou para outra API.
+- O modelo `xiaomi/mimo-v2.6-flash:nitro` usa roteamento automático por throughput; mantenha `OPENROUTER_PROVIDERS`, `OPENROUTER_ONLY_PROVIDERS`, `OPENROUTER_AI_FALLBACKS` e `OPENROUTER_PROVIDER_SORT` vazios para não fixar provedores ou outros modelos.
+- Lista vazia permite roteamento automático. `OPENROUTER_PROVIDER_SORT` aceita
+  `price`, `latency` ou `throughput`, somente sem lista explícita; ausente usa o
+  padrão da API. Ordenar por latência não garante um prazo de resposta.
+- `OPENROUTER_REQUIRE_PARAMETERS=true` (padrão) exige suporte aos parâmetros
+  solicitados. Os booleanos aceitam somente `true` ou `false`.
+- `OPENROUTER_BASE_URL` é opcional: padrão `https://openrouter.ai/api/v1`.
+
+Precedência na DeepInfra: URL `AI_BASE_URL` > padrão DeepInfra; chave `AI_API_KEY`
+> `DEEPINFRA_API_KEY` > `DEEPINFRA_TOKEN`; modelo `AI_CHAT_MODEL` >
+`DEEPINFRA_AI_MODEL` > fallback legado `deepseek-ai/DeepSeek-V3`.
+No OpenRouter: URL `OPENROUTER_BASE_URL` > `AI_BASE_URL` > padrão OpenRouter;
+chave `OPENROUTER_API_KEY` > `AI_API_KEY`; modelo `OPENROUTER_AI_MODEL` >
+`AI_CHAT_MODEL` (sem fallback implícito). Valores genéricos antigos podem apontar
+para a API anterior, por isso devem ficar vazios no perfil de alternância.
+Variáveis específicas da API inativa são ignoradas. O tier DeepInfra só se aplica
+à API direta; Kokoro mantém sua própria configuração.
+
+Ativação: mude `AI_PROVIDER=openrouter` e reinicie o backend (`npm run dev` em
+desenvolvimento). Em produção, atualize as variáveis no host e reinicie/redeploye
+o backend. O iPhone passa a usar a seleção nas novas chamadas ao mesmo servidor,
+sem novo binário iOS. Rollback: `AI_PROVIDER=deepinfra` e reinicie novamente.
+O teste em Conexões usa a mesma política e um timeout de 25s por tentativa.
+Os logs `[ai-request-result]`/`[ai-request-failure]` distinguem a API, política
+solicitada e provedor efetivo quando a resposta informa esse dado; não incluem
+prompts, respostas ou credenciais.

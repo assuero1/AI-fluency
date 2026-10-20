@@ -6,6 +6,8 @@ import path from "node:path";
 import { splitIntoSentences } from "@/lib/learning/sentences";
 import { getDeepInfraConfig } from "@/lib/tts/deepinfra/config";
 import { getDeepInfraKokoroConfig } from "@/lib/tts/deepinfra-kokoro/config";
+import { getDeepInfraOpenRouterFallback } from "@/lib/tts/deepinfra-kokoro/fallback";
+import { getOpenRouterTTSConfig } from "@/lib/tts/openrouter/config";
 import { sanitizeTextForChatterbox } from "@/lib/tts/deepinfra/client";
 import { getActiveTTSProvider } from "@/lib/tts/factory";
 import type { TTSProviderType, SynthesisRequestOptions } from "@/lib/tts/types";
@@ -25,6 +27,7 @@ type CachedAudioMetadata = {
   createdAt: string;
   bytes: number;
   words?: WordTimestamp[];
+  fallbackUsed?: boolean;
 };
 
 type CachedSpeech = {
@@ -83,6 +86,9 @@ export async function warmKokoroLanguage(languageCode: string | undefined) {
  * Pré-sintetiza os segmentos legendados de uma mensagem da IA assim que ela é
  * criada. O preload do cliente encontra o cache quente (ou se junta à síntese
  * em andamento via captionedInFlight) em vez de começar o provedor do zero.
+ * A primeira frase aquece sozinha (é a que o autoplay do mobile espera) e o
+ * restante da mensagem roda em paralelo com concorrência 3 — síntese serial
+ * por frase deixava buracos de "Preparando voz…" entre as frases.
  */
 export async function warmCaptionedMessage(text: string, languageCode: string | undefined) {
   const provider = getActiveTTSProvider();
@@ -92,12 +98,23 @@ export async function warmCaptionedMessage(text: string, languageCode: string | 
   const requested = normalizeSpeechLanguage(languageCode);
   const speechLanguage = supportedSpeechLanguages.has(requested) ? requested : "en";
   const voice = provider.resolveVoice(speechLanguage);
-  // Mesmo recorte do player; apenas a janela inicial, sem gerar todo o histórico.
-  for (const segment of splitIntoSentences(text).slice(0, 3)) {
-    await prepareCaptionedSpeech(segment, {
-      voice, format: provider.getOutputFormat(), speed: provider.getSpeed(), languageCode: speechLanguage
-    }).catch(() => undefined);
+  const options = {
+    voice, format: provider.getOutputFormat(), speed: provider.getSpeed(), languageCode: speechLanguage
+  };
+  // Só a mensagem recém-criada entra aqui; o histórico nunca é aquecido.
+  const [first, ...rest] = splitIntoSentences(text);
+  if (first !== undefined) {
+    await prepareCaptionedSpeech(first, options).catch(() => undefined);
   }
+  const queue = rest;
+  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+    for (;;) {
+      const segment = queue.shift();
+      if (segment === undefined) break;
+      await prepareCaptionedSpeech(segment, options).catch(() => undefined);
+    }
+  });
+  await Promise.all(workers);
 }
 
 /**
@@ -184,10 +201,17 @@ export async function prepareCaptionedSpeech(input: string, options?: SynthesisR
   }
   const audioId = createAudioId(request.text, request.voice, request.outputFormat, request.speed, provider.type, request.languageCode);
 
+  const cacheStartedAt = Date.now();
   const cached = await getCachedSpeech(audioId);
   if (cached) {
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[captioned] hit ${audioId.slice(0, 8)} (${Date.now() - cacheStartedAt}ms)`);
+    }
     const metadata = await readMetadata(cacheConfig.cacheDir, audioId);
     return { ...cached, words: metadata?.words ?? [], cached: true };
+  }
+  if (process.env.NODE_ENV !== "production") {
+    console.log(`[captioned] miss ${audioId.slice(0, 8)} "${request.text.slice(0, 48)}" → síntese`);
   }
 
   const existing = captionedInFlight.get(audioId);
@@ -214,12 +238,16 @@ async function synthesizeCaptionedSpeech(
 ): Promise<CaptionedSpeechResult> {
   const provider = getActiveTTSProvider();
   const config = getKokoroConfig();
+  const synthesisStartedAt = Date.now();
   const result = await provider.captionedSpeech(request.text, {
     voice: request.voice,
     format: request.outputFormat,
     speed: request.speed,
     languageCode: request.languageCode
   });
+  if (process.env.NODE_ENV !== "production") {
+    console.log(`[captioned] síntese ${audioId.slice(0, 8)} concluída (${Date.now() - synthesisStartedAt}ms, words=${result.words.length})`);
+  }
   await mkdir(config.cacheDir, { recursive: true });
   const metadata: CachedAudioMetadata = {
     id: audioId,
@@ -230,7 +258,8 @@ async function synthesizeCaptionedSpeech(
     speed: request.speed,
     createdAt: new Date().toISOString(),
     bytes: result.audioBuffer.byteLength,
-    words: result.words
+    words: result.words,
+    ...(result.fallbackUsed ? { fallbackUsed: true } : {})
   };
   const filePath = path.join(config.cacheDir, metadata.fileName);
   const metadataPath = path.join(config.cacheDir, `${audioId}.json`);
@@ -263,8 +292,18 @@ export async function getOrCreateCachedSpeech(input: string, options?: Synthesis
     throw error;
   }
   const audioId = createAudioId(request.text, request.voice, request.outputFormat, request.speed, provider.type, request.languageCode);
+
+  const cacheStartedAt = Date.now();
   const cached = await getCachedSpeech(audioId);
-  if (cached) return { ...cached, cached: true };
+  if (cached) {
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[captioned] hit ${audioId.slice(0, 8)} (${Date.now() - cacheStartedAt}ms)`);
+    }
+    return { ...cached, cached: true };
+  }
+  if (process.env.NODE_ENV !== "production") {
+    console.log(`[captioned] miss ${audioId.slice(0, 8)} "${request.text.slice(0, 48)}" → síntese`);
+  }
 
   const current = inFlight.get(audioId);
   if (current) return current;
@@ -275,10 +314,15 @@ export async function getOrCreateCachedSpeech(input: string, options?: Synthesis
     return { ...result, cached: false };
   }
 
+  const synthesisStartedAt = Date.now();
   const task = createCachedSpeech({ audioId, ...request });
   inFlight.set(audioId, task);
   try {
-    return await task;
+    const result = await task;
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[captioned] síntese ${audioId.slice(0, 8)} concluída (${Date.now() - synthesisStartedAt}ms)`);
+    }
+    return result;
   } finally {
     inFlight.delete(audioId);
   }
@@ -289,6 +333,10 @@ export async function getCachedSpeech(audioId: string): Promise<Omit<CachedSpeec
   const { cacheDir } = getKokoroConfig();
   const metadata = await readMetadata(cacheDir, audioId);
   if (!metadata) return null;
+
+  // Briefly reuse a fallback in the current session, then retry the preferred model.
+  // Otherwise a temporary outage could pin its alternate voice in cache for weeks.
+  if (metadata.fallbackUsed && Date.now() - Date.parse(metadata.createdAt) > 60_000) return null;
 
   const filePath = path.join(cacheDir, metadata.fileName);
   try {
@@ -497,7 +545,8 @@ async function createCachedSpeech(input: { audioId: string; text: string; voice:
     speed: input.speed,
     createdAt: new Date().toISOString(),
     bytes: result.audioBuffer.byteLength,
-    words: result.words ?? []
+    words: result.words ?? [],
+    ...(result.fallbackUsed ? { fallbackUsed: true } : {})
   };
   const filePath = path.join(config.cacheDir, metadata.fileName);
   const metadataPath = path.join(config.cacheDir, `${input.audioId}.json`);
@@ -565,10 +614,16 @@ export function createAudioId(text: string, voice: string, outputFormat: string,
       shortExaggeration: config.shortExaggeration,
       shortCfgWeight: config.shortCfgWeight
     };
+  } else if (providerType === "openrouter") {
+    payload = {
+      cacheVersion: "openrouter-tts-v1", profile: getOpenRouterTTSConfig().fingerprint,
+      provider: providerType, language: normLang, text: normalizedText, voice, outputFormat, speed
+    };
   } else {
     const config = getDeepInfraKokoroConfig();
     payload = {
-      cacheVersion: "deepinfra-kokoro-v2",
+      cacheVersion: "deepinfra-kokoro-v3",
+      ...(getDeepInfraOpenRouterFallback() ? { fallbackProfile: getDeepInfraOpenRouterFallback()!.fingerprint } : {}),
       provider: providerType,
       language: normLang,
       text: normalizedText,

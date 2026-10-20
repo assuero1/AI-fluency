@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useUiLanguage } from "./LanguageProvider";
 
 export function PwaRegistration() {
+  const { t } = useUiLanguage();
   const [online, setOnline] = useState(true);
   const [updateReady, setUpdateReady] = useState(false);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
 
   useEffect(() => {
-    setOnline(navigator.onLine);
+    queueMicrotask(() => setOnline(navigator.onLine));
     const handleOnline = () => setOnline(true);
     const handleOffline = () => setOnline(false);
     window.addEventListener("online", handleOnline);
@@ -65,14 +67,14 @@ export function PwaRegistration() {
   }
 
   if (!online) {
-    return <div className="connectivity-banner" role="status">Sem conexão. Mensagens não enviadas não são salvas offline.</div>;
+    return <div className="connectivity-banner" role="status">{t('wu.notice.offline')}</div>;
   }
 
   if (updateReady) {
     return (
       <div className="connectivity-banner update-banner" role="status">
-        <span>Uma atualização do app está pronta.</span>
-        <button onClick={applyUpdate} type="button">Atualizar agora</button>
+        <span>{t('wu.notice.updateReady')}</span>
+        <button onClick={applyUpdate} type="button">{t('wu.notice.updateNow')}</button>
       </div>
     );
   }

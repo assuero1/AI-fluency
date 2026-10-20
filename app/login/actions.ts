@@ -1,11 +1,12 @@
 "use server";
 
+import type { UiMessageKey } from "@talkito/contracts";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getRequestSupabaseClient } from "@/lib/supabase/server";
 import { getEnv } from "@/lib/env";
 
-export type AuthFormState = { error?: string; success?: string };
+export type AuthFormState = { error?: string; success?: string; errorKey?: UiMessageKey; successKey?: UiMessageKey };
 
 const GENERIC_ERROR = "Email ou senha inválidos.";
 
@@ -26,11 +27,11 @@ async function getAuthEmailOrigin(): Promise<string> {
 export async function login(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
-  if (!email || !password) return { error: "Informe email e senha." };
+  if (!email || !password) return { error: "Informe email e senha.", errorKey: "auth.credentialsRequired" };
 
   const supabase = await getRequestSupabaseClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) return { error: GENERIC_ERROR };
+  if (error) return { error: GENERIC_ERROR, errorKey: "auth.invalidCredentials" };
   redirect("/");
 }
 
@@ -38,8 +39,8 @@ export async function signup(_prev: AuthFormState, formData: FormData): Promise<
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
   const name = String(formData.get("name") ?? "").trim();
-  if (!email || !password) return { error: "Informe email e senha." };
-  if (password.length < 8) return { error: "A senha precisa de pelo menos 8 caracteres." };
+  if (!email || !password) return { error: "Informe email e senha.", errorKey: "auth.credentialsRequired" };
+  if (password.length < 8) return { error: "A senha precisa de pelo menos 8 caracteres.", errorKey: "auth.passwordShort" };
 
   const supabase = await getRequestSupabaseClient();
   const { error } = await supabase.auth.signUp({
@@ -47,29 +48,29 @@ export async function signup(_prev: AuthFormState, formData: FormData): Promise<
     password,
     options: { data: { name }, emailRedirectTo: `${await getAuthEmailOrigin()}/auth/callback` }
   });
-  if (error) return { error: "Não foi possível criar a conta. Tente outro email." };
-  return { success: "Conta criada! Confira seu email para confirmar o cadastro." };
+  if (error) return { error: "Não foi possível criar a conta. Tente outro email.", errorKey: "auth.signupFailed" };
+  return { success: "Conta criada! Confira seu email para confirmar o cadastro.", successKey: "auth.signupSuccess" };
 }
 
 export async function requestPasswordReset(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = String(formData.get("email") ?? "").trim();
-  if (!email) return { error: "Informe seu email." };
+  if (!email) return { error: "Informe seu email.", errorKey: "auth.emailRequired" };
 
   const supabase = await getRequestSupabaseClient();
   await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${await getAuthEmailOrigin()}/auth/callback?next=/reset-password`
   });
   // Mensagem idêntica para emails existentes ou não (não vazar existência).
-  return { success: "Se o email estiver cadastrado, você receberá o link de redefinição." };
+  return { success: "Se o email estiver cadastrado, você receberá o link de redefinição.", successKey: "auth.resetSuccess" };
 }
 
 export async function updatePassword(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const password = String(formData.get("password") ?? "");
-  if (password.length < 8) return { error: "A senha precisa de pelo menos 8 caracteres." };
+  if (password.length < 8) return { error: "A senha precisa de pelo menos 8 caracteres.", errorKey: "auth.passwordShort" };
 
   const supabase = await getRequestSupabaseClient();
   const { error } = await supabase.auth.updateUser({ password });
-  if (error) return { error: "Não foi possível atualizar a senha. Abra o link do email novamente." };
+  if (error) return { error: "Não foi possível atualizar a senha. Abra o link do email novamente.", errorKey: "auth.passwordReopenFailed" };
   redirect("/");
 }
 

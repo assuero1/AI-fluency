@@ -1,10 +1,12 @@
 import { handleApiError, jsonOk } from "@/lib/api/responses";
 import { startWordPractice } from "@/lib/learning/words";
 
-export async function POST(_request: Request, context: { params: Promise<{ wordId: string }> }) {
+export async function POST(request: Request, context: { params: Promise<{ wordId: string }> }) {
   try {
     const { wordId } = await context.params;
-    const result = await startWordPractice(wordId);
+    const body = await request.json().catch(() => ({})) as { vocabularyPolicy?: unknown; vocabularyModel?: unknown };
+    if (body.vocabularyPolicy !== undefined && (body.vocabularyPolicy !== 'word-count-new-only-v1' || body.vocabularyModel !== 'surface-v1')) return jsonOk({ ok: false, error: 'Invalid vocabulary policy.' }, { status: 400 });
+    const result = await startWordPractice(wordId, body.vocabularyPolicy === 'word-count-new-only-v1' ? { vocabularyPolicy: body.vocabularyPolicy } : {});
     return jsonOk({ ok: true, ...result }, { status: 201 });
   } catch (error) {
     return handleApiError(error);

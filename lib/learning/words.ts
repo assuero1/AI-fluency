@@ -1,3 +1,11 @@
+import { countUnassignedWordUses } from './word-usage-metrics';
+import { deriveSenseUsageDates } from "./sense-usage-dates";
+import type { NativeLanguageCode } from "@talkito/contracts";
+import { getLanguageRequest, resolveLanguageContext, assertNewLanguageContentCapability, pedagogicalLanguageName } from "./language-context";
+import { projectSensesForNativeLanguage } from "./sense-localizations";
+import { LanguageContextError } from "./native-language";
+import { matchManualSense } from './manual-sense-match';
+import { assertVerifiedMeanings } from "./meaning-verification";
 import { startConversation } from "./conversations";
 import type { WordFields, WordSenseFields, WordUsageSummaryFields } from "./conversations";
 import { getActiveLanguageProfile, getDailyNewCardsQuota, getSessionUser } from "./profile";
@@ -14,6 +22,7 @@ import { normalizeVocabularyToken } from "./vocabulary-selection";
 import { getTeableClient, TeableRecord } from "@/lib/supabase/client";
 import { summarizeDailyQueue, type DailyQueueSessionFields } from "./daily-queue";
 import { paginateSlice } from "./pagination";
+import { fetchWordsPageV2 } from "./words-page-v2";
 
 export const wordFilters = ["all", "recent", "review", "corrected"] as const;
 export type WordFilter = (typeof wordFilters)[number];
@@ -51,6 +60,7 @@ export type WordStrengthLevel = "new" | "learning" | "consolidating" | "strong";
 
 export type WordSenseListItem = {
   id: string;
+  lastUsedAt?: string | null;
   translation: string;
   partOfSpeech: string;
   exampleSentence: string;
@@ -105,6 +115,8 @@ export function calculateWordStrength(input: {
 }
 
 type WordScope = {
+  nativeLanguageCode: NativeLanguageCode;
+  contractVersion: 1 | 2;
   userId: string;
   profileId?: string;
   languageCode: string;
@@ -132,6 +144,31 @@ export function matchesWordSearch(
 
 export async function getWordsData(filter: WordFilter = "all", query = "", page?: number) {
   const scope = await getWordScope();
+  if (page !== undefined && scope.profileId) {
+    const pageInput = {
+      nativeLanguageCode: scope.nativeLanguageCode,
+      profileId: scope.profileId,
+      filter,
+      query,
+      page,
+    };
+    let paginated;
+    try { paginated = await fetchWordsPageV2(pageInput, getTeableClient()); }
+    catch (error) {
+      if (!(error instanceof LanguageContextError) || error.code !== 'translation_unavailable') throw error;
+      await preparePendingWordLocalizations(scope);
+      paginated = await fetchWordsPageV2(pageInput, getTeableClient());
+    }
+    paginated.words = await projectWordItems(paginated.words, scope);
+    return {
+      filter,
+      nativeLanguageCode: scope.nativeLanguageCode,
+      languageCode: scope.languageCode,
+      query: query.trim().slice(0, 80),
+      ...paginated,
+      summary: { ...paginated.summary, weeklyGoal: scope.weeklyWordGoal },
+    };
+  }
   const [records, sessions] = await Promise.all([
     getWordRecords(scope),
     scope.profileId
@@ -153,7 +190,12 @@ export async function getWordsData(filter: WordFilter = "all", query = "", page?
     if (list) list.push(summary);
     else summariesByWordId.set(wordId, [summary]);
   }
-  const mapped = scoped.map((word) => toWordListItem(word, summariesByWordId.get(word.id) ?? [], now));
+  if (scope.profileId && scoped.some(word => (word.fields.translation_locale ?? 'pt-BR') !== scope.nativeLanguageCode)) {
+    await preparePendingWordLocalizations(scope);
+    const remaining = await getTeableClient().getPendingWordLocalizations(scope.profileId, scope.nativeLanguageCode, 1);
+    if (remaining.length) throw new LanguageContextError('translation_unavailable', 503);
+  }
+  const mapped = await projectWordItems(scoped.map((word) => toWordListItem(word, summariesByWordId.get(word.id) ?? [], now)), scope, scoped);
   const normalizedQuery = normalizeWordSearchQuery(query);
   const visibleWords = mapped
     .filter((word) => matchesFilter(word, filter))
@@ -198,7 +240,7 @@ function normalizeSearchText(value: string) {
   return value.trim().toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-export async function getWordDetail(wordId: string) {
+export async function getWordDetail(wordId: string, options: { includeSenseUsageDates?: boolean } = {}) {
   const scope = await getWordScope();
   const records = await getWordRecords(scope);
   const word = records.words.find(
@@ -209,16 +251,22 @@ export async function getWordDetail(wordId: string) {
   if (!word) return null;
 
   const now = Date.now();
-  const item = toWordListItem(word, records.usageSummaries, now);
-  const senseRecords = ((await listSensesByWordIds([word.id])).get(word.id) ?? [])
+  const [item] = await projectWordItems([toWordListItem(word, records.usageSummaries, now)], scope, [word]);
+  const originalSenses = await listSensesByWordIds([word.id]);
+  const projectedSenses = scope.profileId ? await projectSensesForNativeLanguage({ userId: scope.userId, profileId: scope.profileId, words: [word], sensesByWord: originalSenses, nativeLanguageCode: scope.nativeLanguageCode }) : originalSenses;
+  const senseRecords = (projectedSenses.get(word.id) ?? [])
     .sort((left, right) => Number(left.fields.sense_order ?? 1) - Number(right.fields.sense_order ?? 1));
   // Legacy words without senses render through a synthetic item built from the
   // word-level cache, so the section never shows a broken empty list.
-  const senses = senseRecords.length ? senseRecords.map((sense) => toWordSenseListItem(sense, now)) : [legacyWordSenseListItem(item)];
+  let senses = senseRecords.length ? senseRecords.map((sense) => toWordSenseListItem(sense, now)) : [legacyWordSenseListItem(item)];
+  if (options.includeSenseUsageDates && scope.profileId) {
+    const dates = await deriveSenseUsageDates({ wordId: word.id, userId: scope.userId, profileId: scope.profileId, senseIds: senseRecords.map(sense => sense.id), summaries: records.usageSummaries });
+    senses = senses.map(sense => ({ ...sense, lastUsedAt: dates.get(sense.id) ?? null }));
+  }
 
   return {
     languageCode: scope.languageCode,
-    word: item,
+    word: { ...item, unassignedChatUses: countUnassignedWordUses(records.usageSummaries, scope.userId, word.id) },
     senses
   };
 }
@@ -226,12 +274,14 @@ export async function getWordDetail(wordId: string) {
 export async function addManualWordSense(wordId: string, input: { translation: string; partOfSpeech?: string; exampleSentence?: string }): Promise<WordSenseListItem> {
   const translation = input.translation.trim().slice(0, 200);
   if (!translation) throw new LearningStateError("Informe a tradução do significado.", 422);
-  const scope = await getWordScope();
+  const scope = await getWordScope(true);
   const records = await getWordRecords(scope);
   const word = records.words.find((record) => record.id === wordId);
   if (!word || !scope.profileId) throw new LearningStateError("Palavra não encontrada no seu vocabulário ativo.", 404);
 
   const lemma = word.fields.lemma || word.fields.display_text || "";
+  await assertVerifiedMeanings([{ id: word.id, lemma, translation, partOfSpeech: input.partOfSpeech || word.fields.part_of_speech, context: input.exampleSentence }],
+    scope.languageCode, scope.nativeLanguageCode);
   const senseKey = canonicalSenseKey(scope.userId, scope.profileId, lemma, translation);
   const existingSenses = (await listSensesByWordIds([word.id])).get(word.id) ?? [];
   // Duplicate = same normalized translation on this word, whether detected via
@@ -246,6 +296,8 @@ export async function addManualWordSense(wordId: string, input: { translation: s
   if (duplicate) {
     throw new LearningStateError("Este significado já existe para esta palavra.", 409);
   }
+  const meaningMatch = await matchManualSense({ lemma, translation, exampleSentence: input.exampleSentence, nativeLanguageCode: scope.nativeLanguageCode, senses: existingSenses });
+  if (meaningMatch?.kind === 'known') throw new LearningStateError("Este significado já existe para esta palavra.", 409);
 
   const now = new Date().toISOString();
   const senseOrder = existingSenses.reduce((order, sense) => Math.max(order, Number(sense.fields.sense_order ?? 0) || 0), 0) + 1;
@@ -255,6 +307,7 @@ export async function addManualWordSense(wordId: string, input: { translation: s
     word_id: word.id,
     sense_key: senseKey,
     translation,
+    translation_locale: scope.nativeLanguageCode,
     part_of_speech: input.partOfSpeech?.trim().slice(0, 60) || undefined,
     example_sentence: input.exampleSentence?.trim().slice(0, 300) || undefined,
     source: "manual",
@@ -280,11 +333,11 @@ export async function addManualWordSense(wordId: string, input: { translation: s
   return toWordSenseListItem(created, Date.now());
 }
 
-export async function startWordPractice(wordId: string) {
+export async function startWordPractice(wordId: string, options: { vocabularyPolicy?: "word-count-new-only-v1" } = {}) {
   const detail = await getWordDetail(wordId);
   if (!detail) throw new Error("Palavra não encontrada no seu vocabulário ativo.");
 
-  return startVocabularyConversation([detail.word], "word");
+  return startVocabularyConversation([detail.word], "word", options);
 }
 
 export async function startWeakWordsPractice() {
@@ -301,13 +354,14 @@ export async function startWeakWordsPractice() {
   return startVocabularyConversation(selected, "weak_words");
 }
 
-async function startVocabularyConversation(words: WordListItem[], source: "word" | "weak_words") {
+async function startVocabularyConversation(words: WordListItem[], source: "word" | "weak_words", options: { vocabularyPolicy?: "word-count-new-only-v1" } = {}) {
+  const scope = await getWordScope(true);
   const names = words.map((word) => word.displayText).join(", ");
   const title = source === "word" ? `Revisão de vocabulário: ${names}` : `Revisão de palavras fracas: ${names}`;
   const reason = [
     "Conduza uma conversa curta e natural no idioma alvo.",
     `Faça o usuário usar estas palavras em contexto: ${names}.`,
-    "Se houver erro, corrija com clareza, explique em português e peça uma nova tentativa."
+    `Se houver erro, corrija com clareza, explique em ${pedagogicalLanguageName(scope.nativeLanguageCode)} e peça uma nova tentativa.`
   ].join(" ");
   const created = await createTopic({
     title,
@@ -319,6 +373,7 @@ async function startVocabularyConversation(words: WordListItem[], source: "word"
   const result = await startConversation({
     topicId: created.topic.id,
     title,
+    ...(options.vocabularyPolicy ? { vocabularyModel: "surface-v1", vocabularyPolicy: options.vocabularyPolicy } : {}),
     mode: "review_words",
     source: source === "weak_words" ? "weak_words" : "user_custom",
     reason
@@ -335,10 +390,15 @@ async function startVocabularyConversation(words: WordListItem[], source: "word"
   return result;
 }
 
-async function getWordScope(): Promise<WordScope> {
+async function getWordScope(forWrite = false): Promise<WordScope> {
   const user = await getSessionUser();
   const profile = await getActiveLanguageProfile(user);
+  const request = await getLanguageRequest();
+  const context = resolveLanguageContext(request, user.fields, profile?.fields ?? { language_code: "en" });
+  if (forWrite) assertNewLanguageContentCapability(context, user.fields);
   return {
+    nativeLanguageCode: context.nativeLanguageCode,
+    contractVersion: request.headers.get("X-Talkito-Learning-Contract") === "2" ? 2 : 1,
     userId: user.id,
     profileId: profile?.id,
     languageCode: profile?.fields.language_code ?? "en",
@@ -472,4 +532,39 @@ function dateValue(value: string | undefined) {
   if (!value) return 0;
   const time = new Date(value).getTime();
   return Number.isNaN(time) ? 0 : time;
+}
+
+async function projectWordItems(items: WordListItem[], scope: WordScope, originals?: TeableRecord<WordFields>[]) {
+  if (!items.length || !scope.profileId) return items;
+  if (!originals && items.every(item => typeof item.translation === "string" && item.translation.trim())) return items;
+  const words = originals ?? await getTeableClient().listRecordsWhereIn<WordFields>("words", "id", items.map(item => item.id));
+  const ownedWords = words.filter(word => word.fields.user_id === scope.userId && word.fields.language_profile_id === scope.profileId);
+  if (ownedWords.length !== items.length) throw new LearningStateError("Palavra não encontrada.", 404);
+  // PT originals do not need an AI call or sense materialization.
+  const needsProjection = ownedWords.filter(word => (word.fields.translation_locale ?? "pt-BR") !== scope.nativeLanguageCode);
+  if (!needsProjection.length) return items;
+  const senses = await listSensesByWordIds(needsProjection.map(word => word.id));
+  const primarySenses = new Map([...senses].map(([id, available]) => {
+    const primary = available.find(sense => sense.fields.is_primary) ?? available[0];
+    return [id, primary ? [primary] : []];
+  }));
+  const projected = await projectSensesForNativeLanguage({ userId: scope.userId, profileId: scope.profileId, words: needsProjection, sensesByWord: primarySenses, nativeLanguageCode: scope.nativeLanguageCode });
+  return items.map(item => {
+    const available = projected.get(item.id);
+    if (!available) return item;
+    const primary = available.find(sense => sense.fields.is_primary) ?? available[0];
+    if (!primary?.fields.translation) throw new LanguageContextError("translation_unavailable", 503);
+    return { ...item, translation: primary.fields.translation };
+  });
+}
+
+async function preparePendingWordLocalizations(scope: WordScope) {
+  if (!scope.profileId) return;
+  const client = getTeableClient();
+  const ids = await client.getPendingWordLocalizations(scope.profileId, scope.nativeLanguageCode, 5);
+  if (!ids.length) return;
+  const words = await client.listRecordsWhereIn<WordFields>('words', 'id', ids);
+  if (words.length !== ids.length || words.some(word => word.fields.user_id !== scope.userId || word.fields.language_profile_id !== scope.profileId)) throw new LanguageContextError('sense_not_found', 404);
+  const senses = await listSensesByWordIds(ids);
+  await projectSensesForNativeLanguage({ userId: scope.userId, profileId: scope.profileId, words, sensesByWord: senses, nativeLanguageCode: scope.nativeLanguageCode });
 }

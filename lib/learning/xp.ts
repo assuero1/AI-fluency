@@ -26,6 +26,11 @@ export function questsToAward(dayStamp: string, quests: QuestLike[], alreadyPaid
 export async function awardXp(userId: string, amount: number, reason: string, idempotencyKey?: string) {
   if (amount <= 0) return 0;
   const client = getTeableClient();
+  if (reason === "conversation" && idempotencyKey?.startsWith("conversation:")) {
+    const conversationId = idempotencyKey.slice("conversation:".length);
+    if (!conversationId) throw new Error("Conversation XP requires a conversation id");
+    return client.awardConversationXpOnce(conversationId);
+  }
   if (idempotencyKey) {
     // XP sem livro-caixa: a chave (ex. "flashcards:<sessionId>") torna o prêmio
     // idempotente contra retries do hook — a tentativa original já pagou.

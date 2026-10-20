@@ -1,8 +1,10 @@
 import "server-only";
 
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
+import { createClient } from "@supabase/supabase-js";
+import { parseRequestAuthentication } from "@/lib/auth/request-context";
 import { getEnv } from "@/lib/env";
 import { TeableConfigError } from "@/lib/supabase/client";
 
@@ -25,6 +27,21 @@ function requireConfig() {
 // request share a single client; outside a request it is a passthrough.
 export const getRequestSupabaseClient = cache(async function getRequestSupabaseClient() {
   const { url, anonKey } = requireConfig();
+  const requestHeaders = await headers();
+  const authentication = parseRequestAuthentication(requestHeaders.get("authorization"));
+  if (authentication.kind === "invalid") {
+    throw new TeableConfigError("Invalid Authorization header.");
+  }
+  if (authentication.kind === "bearer") {
+    return createClient(url, anonKey, {
+      db: { retry: false },
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: {
+        headers: { Authorization: `Bearer ${authentication.token}` },
+        fetch: (fetchUrl, init) => fetch(fetchUrl, { ...init, signal: withTimeoutSignal(init?.signal ?? null) })
+      }
+    });
+  }
   const cookieStore = await cookies();
   return createServerClient(url, anonKey, {
     // postgrest-js >= 2.112 retenta GET/HEAD/OPTIONS internamente por padrão
@@ -48,4 +65,10 @@ export const getRequestSupabaseClient = cache(async function getRequestSupabaseC
       }
     }
   });
+});
+
+export const getRequestBearerToken = cache(async function getRequestBearerToken() {
+  const requestHeaders = await headers();
+  const authentication = parseRequestAuthentication(requestHeaders.get("authorization"));
+  return authentication.kind === "bearer" ? authentication.token : undefined;
 });

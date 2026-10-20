@@ -1,4 +1,6 @@
 "use client";
+import { nativeLanguages, interfaceLocaleFor, translateUi, type NativeLanguageCode, type UiMessageKey, type UiTranslationArgs } from "@talkito/contracts";
+import { useLearningFetch, useUiLanguage } from "./LanguageProvider";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -54,10 +56,10 @@ function languageIndexFromCode(code?: string) {
   return index >= 0 ? index : 0;
 }
 
-function LanguageChoices({ languageIndex, onSelect }: { languageIndex: number; onSelect: (index: number) => void }) {
+function LanguageChoices({ languageIndex, onSelect, native, previewLocale, preserveExisting = false }: { languageIndex: number; onSelect: (index: number) => void; native: NativeLanguageCode; previewLocale: ReturnType<typeof interfaceLocaleFor>; preserveExisting?: boolean }) {
   return (
-    <div aria-label="Idioma de estudo" className="choice-list" role="group">
-      {languages.map((language, index) => (
+    <div aria-label={translateUi(previewLocale, "wu.onboarding.studyLanguage")} className="choice-list" role="group">
+      {languages.map((language, index) => !preserveExisting && languageCode(language.code) === native ? null : (
         <button
           className={index === languageIndex ? "choice-card active" : "choice-card"}
           aria-pressed={index === languageIndex}
@@ -69,8 +71,8 @@ function LanguageChoices({ languageIndex, onSelect }: { languageIndex: number; o
             <span className="flag">{language.code}</span>
           </span>
           <span className="row-copy">
-            <span className="row-title">{language.title}</span>
-            <span className="row-meta">{language.meta}</span>
+            <span className="row-title">{translateUi(previewLocale, `language.${languageCode(language.code)}` as 'language.en')}</span>
+            <span className="row-meta">{translateUi(previewLocale, `language.meta.${languageCode(language.code)}` as 'language.meta.en')}</span>
           </span>
           {index === languageIndex ? <Check aria-hidden="true" size={20} /> : null}
         </button>
@@ -81,16 +83,27 @@ function LanguageChoices({ languageIndex, onSelect }: { languageIndex: number; o
 
 export function OnboardingForm({
   initialProfile = null,
+  initialCompleted = false,
+  initialName = "",
   languageSelectionOnly = false,
-  profileLevels = []
+  profileLevels = [],
+  nativeCapabilities = ["pt-BR"]
 }: {
+  initialCompleted?: boolean;
+  initialName?: string;
+  nativeCapabilities?: NativeLanguageCode[];
   initialProfile?: InitialProfile | null;
   languageSelectionOnly?: boolean;
   profileLevels?: Array<{ languageCode: string; level: string }>;
 }) {
   const router = useRouter();
-  const [name, setName] = useState("");
-  const [languageIndex, setLanguageIndex] = useState(() => languageIndexFromCode(initialProfile?.languageCode));
+  const accountLanguage = useUiLanguage();
+  const fetch = useLearningFetch();
+  const [native, setNative] = useState(accountLanguage.nativeLanguageCode);
+  const previewLocale = interfaceLocaleFor(native);
+  const t = <K extends UiMessageKey>(key: K, ...args: UiTranslationArgs<K>) => translateUi(previewLocale, key, ...args);
+  const [name, setName] = useState(initialName);
+  const [languageIndex, setLanguageIndex] = useState(() => languageIndexFromCode(initialProfile?.languageCode ?? (native === "en" ? "es" : "en")));
   const [level, setLevel] = useState(initialProfile?.level ?? DEFAULT_LANGUAGE_LEVEL);
   const [goal, setGoal] = useState(initialProfile?.learningGoal ?? goals[0]);
   const [correctionStyle, setCorrectionStyle] = useState(initialProfile?.correctionStyle ?? "Corrigir sempre");
@@ -101,7 +114,8 @@ export function OnboardingForm({
   const [error, setError] = useState<string | null>(null);
   // Wizard: 3 passos + tela de celebração (só no onboarding completo).
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [done, setDone] = useState(false);
+  const [confirmedSettingsVersion, setConfirmedSettingsVersion] = useState<number | null>(null);
+  const [done, setDone] = useState(initialCompleted);
   const [startingChat, setStartingChat] = useState(false);
 
   const selectedLanguage = languages[languageIndex];
@@ -124,6 +138,7 @@ export function OnboardingForm({
         body: JSON.stringify({
           // Só envia nome no onboarding completo; ao trocar de idioma o nome
           // existente é preservado (antes era reescrito com um valor fixo).
+          ...(!languageSelectionOnly && native !== accountLanguage.nativeLanguageCode ? { native_language_code: native, expectedLanguageSettingsVersion: accountLanguage.languageSettingsVersion } : {}),
           name: languageSelectionOnly ? undefined : name.trim(),
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           language_code: languageCode(selectedLanguage.code),
@@ -140,8 +155,8 @@ export function OnboardingForm({
         })
       });
 
-      const data = (await response.json()) as { ok?: boolean; error?: string; redirectTo?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível salvar seu perfil.");
+      const data = (await response.json()) as { ok?: boolean; error?: string; redirectTo?: string; user?: { fields?: { language_settings_version?: number } } };
+      if (!response.ok || !data.ok) throw new Error(data.error ?? t('profile.saveFailed'));
 
       if (languageSelectionOnly) {
         router.push(data.redirectTo ?? "/");
@@ -150,13 +165,15 @@ export function OnboardingForm({
       }
       // Onboarding completo: celebra antes de navegar — o CTA final cria a
       // primeira conversa (time-to-aha rápido) ou leva à Home.
+      setConfirmedSettingsVersion(data.user?.fields?.language_settings_version ?? accountLanguage.languageSettingsVersion);
       setDone(true);
       playSound("achievement");
       vibrate("celebrate");
       burstConfetti({ particles: 130 });
+      router.replace("/onboarding?completed=1");
       router.refresh();
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Erro inesperado ao salvar.");
+      setError(submitError instanceof Error ? submitError.message : t('common.unexpectedSave'));
     } finally {
       setIsSaving(false);
     }
@@ -167,11 +184,11 @@ export function OnboardingForm({
     try {
       const response = await fetch("/api/conversations/start", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "free_conversation", title: "Conversa livre" })
+        headers: { "Content-Type": "application/json", "X-Talkito-Language-Settings-Version": String(confirmedSettingsVersion ?? accountLanguage.languageSettingsVersion) },
+        body: JSON.stringify({ mode: "free_conversation", title: t("server.home.freeConversation") })
       });
       const data = (await response.json()) as { ok?: boolean; error?: string; redirectTo?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível iniciar a conversa.");
+      if (!response.ok || !data.ok) throw new Error(data.error ?? t("home.startFailed"));
       router.push(data.redirectTo ?? "/chat");
     } catch {
       router.push("/");
@@ -183,51 +200,51 @@ export function OnboardingForm({
   if (languageSelectionOnly) {
     return (
       <>
-        <BackButton href="/" label="Voltar ao início" />
+        <BackButton href="/" label={t('common.homeBack')} />
 
         <section className="section">
-          <h1 className="title">Escolha o idioma</h1>
-          <p className="subtitle">Seu progresso, palavras e feedbacks ficam organizados por idioma.</p>
+          <h1 className="title">{t('onboarding.targetLanguage')}</h1>
+          <p className="subtitle">{t('onboarding.switchDescription')}</p>
         </section>
 
         <section className="section">
-          <LanguageChoices languageIndex={languageIndex} onSelect={selectLanguage} />
+          <LanguageChoices languageIndex={languageIndex} onSelect={selectLanguage} native={native} previewLocale={previewLocale} preserveExisting={languageSelectionOnly && profileLevels.some(profile => profile.languageCode === native)} />
         </section>
 
         <section className="section">
-          <h2 className="section-title">Qual seu nível?</h2>
-          <LevelPills level={level} onChange={(option: LanguageLevel) => setLevel(option)} />
+          <h2 className="section-title">{t('onboarding.levelPrompt')}</h2>
+          <LevelPills locale={previewLocale} level={level} onChange={(option: LanguageLevel) => setLevel(option)} />
         </section>
 
         {error ? <div className="inline-error" role="alert">{error}</div> : null}
 
         <div className="section">
           <button className="green-button full-button" disabled={isSaving} onClick={submit} type="button">
-            {isSaving ? <SpiralSpinner label="Trocando idioma..." size={20} /> : null}
-            {isSaving ? "Trocando idioma..." : `Usar ${selectedLanguage.title}`}
+            {isSaving ? <SpiralSpinner label={t('onboarding.switching')} size={20} /> : null}
+            {isSaving ? t('onboarding.switching') : t('onboarding.useLanguage', { language: t(`language.${languageCode(selectedLanguage.code)}` as 'language.en') })}
           </button>
         </div>
       </>
     );
   }
 
-  const firstName = name.trim().split(/\s+/)[0] || "tudo pronto";
+  const firstName = name.trim().split(/\s+/)[0] || t("wu.onboarding.readyName");
 
   if (done) {
     return (
       <section className="section onboarding-celebration">
         <div className="flashcard-trophy celebrate"><TalkitoIcon name="party-popper" size={32} /></div>
-        <h1 className="title">Perfil pronto, {firstName}!</h1>
-        <p className="subtitle">Em 1 minuto você faz sua primeira conversa — a IA ajusta tudo ao seu nível.</p>
+        <h1 className="title">{t('onboarding.saved', { name: firstName })}</h1>
+        <p className="subtitle">{t('onboarding.firstConversationDescription')}</p>
         <button className="green-button full-button" disabled={startingChat} onClick={() => void startFirstConversation()} type="button">
           {startingChat ? (
-            <SpiralSpinner label="Preparando conversa..." size={20} />
+            <SpiralSpinner label={t("onboarding.preparingConversation")} size={20} />
           ) : (
             <TalkitoIcon name="microphone" size={20} className="inline-block mr-2" />
           )}
-          {startingChat ? "Preparando sua primeira conversa..." : "Fazer minha primeira conversa"}
+          {startingChat ? t('onboarding.preparingConversation') : t('onboarding.firstConversation')}
         </button>
-        <Link className="outline-button full-button" href="/">Explorar o app</Link>
+        <Link className="outline-button full-button" href="/">{t('onboarding.explore')}</Link>
       </section>
     );
   }
@@ -237,42 +254,43 @@ export function OnboardingForm({
   return (
     <>
       <div className="top-row">
-        <Pill>Passo {step} de 3</Pill>
+        <Pill>{t('onboarding.step', { step: String(step) })}</Pill>
         <Pill tone="primary">
-          <TalkitoIcon name="sparkles" size={16} /> IA adaptativa
+          <TalkitoIcon name="sparkles" size={16} />{t('onboarding.adaptiveAi')}
         </Pill>
       </div>
-      <div className="progress-line" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step} aria-label={`Passo ${step} de 3`}>
+      <div className="progress-line" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step} aria-label={t('onboarding.step', { step: String(step) })}>
         <span className="progress-fill" style={{ transform: `scaleX(${Math.round((step / 3) * 100) / 100})` }} />
       </div>
 
       <section className="section">
-        <h1 className="title">Comece do seu jeito</h1>
-        <p className="subtitle">A IA adapta conversas, correções e vocabulário ao seu objetivo.</p>
+        <h1 className="title">{t('onboarding.title')}</h1>
+        <p className="subtitle">{t('onboarding.subtitle')}</p>
       </section>
 
       {step === 1 ? (
         <>
           <section className="section">
-            <h2 className="section-title">Como podemos te chamar?</h2>
+            <h2 className="section-title">{t('onboarding.nativeLanguage')}</h2><div className="choice-list" role="group" aria-label={t('onboarding.nativeLanguage')}>{nativeLanguages.map(option => <button key={option.code} type="button" className={native === option.code ? 'choice-card active' : 'choice-card'} aria-pressed={native === option.code} disabled={!nativeCapabilities.includes(option.code)} onClick={() => { setNative(option.code); if (languageCode(selectedLanguage.code) === option.code) selectLanguage(languages.findIndex(language => languageCode(language.code) !== option.code)); }}>{option.name}</button>)}</div>
+                <h2 className="section-title">{t('onboarding.namePrompt')}</h2>
             <input
               autoComplete="name"
               className="field-input"
               maxLength={80}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Seu nome"
+              placeholder={t('onboarding.name')}
               value={name}
             />
           </section>
 
           <section className="section">
-            <h2 className="section-title">Escolha o idioma</h2>
-            <LanguageChoices languageIndex={languageIndex} onSelect={selectLanguage} />
+            <h2 className="section-title">{t('onboarding.targetLanguage')}</h2>
+            <LanguageChoices languageIndex={languageIndex} onSelect={selectLanguage} native={native} previewLocale={previewLocale} preserveExisting={languageSelectionOnly && profileLevels.some(profile => profile.languageCode === native)} />
           </section>
 
           <section className="section">
-            <h2 className="section-title">Qual seu nível?</h2>
-            <LevelPills level={level} onChange={(option: LanguageLevel) => setLevel(option)} />
+            <h2 className="section-title">{t('onboarding.levelPrompt')}</h2>
+            <LevelPills locale={previewLocale} level={level} onChange={(option: LanguageLevel) => setLevel(option)} />
           </section>
         </>
       ) : null}
@@ -280,9 +298,9 @@ export function OnboardingForm({
       {step === 2 ? (
         <>
           <section className="section">
-            <h2 className="section-title">Qual é o foco agora?</h2>
-            <div aria-label="Objetivo de aprendizagem" className="choice-list compact" role="group">
-              {goals.map((option) => (
+            <h2 className="section-title">{t('onboarding.focus')}</h2>
+            <div aria-label={t('onboarding.goalGroup')} className="choice-list compact" role="group">
+              {goals.map((option, index) => (
                 <button
                   className={option === goal ? "choice-card active" : "choice-card"}
                   aria-pressed={option === goal}
@@ -291,7 +309,7 @@ export function OnboardingForm({
                   type="button"
                 >
                   <span className="row-copy">
-                    <span className="row-title">{option}</span>
+                    <span className="row-title">{t((['choice.goal.natural','choice.goal.work','choice.goal.travel','choice.goal.vocabulary'] as const)[index])}</span>
                   </span>
                   {option === goal ? <Check aria-hidden="true" size={20} /> : null}
                 </button>
@@ -300,9 +318,9 @@ export function OnboardingForm({
           </section>
 
           <section className="section">
-            <h2 className="section-title">Como a IA deve corrigir?</h2>
-            <div aria-label="Estilo de correção" className="choice-list compact" role="group">
-              {correctionOptions.map((option) => (
+            <h2 className="section-title">{t('onboarding.correctionPrompt')}</h2>
+            <div aria-label={t('onboarding.correctionGroup')} className="choice-list compact" role="group">
+              {correctionOptions.map((option, index) => (
                 <button
                   aria-pressed={option === correctionStyle}
                   className={option === correctionStyle ? "choice-card active" : "choice-card"}
@@ -311,7 +329,7 @@ export function OnboardingForm({
                   type="button"
                 >
                   <span className="row-copy">
-                    <span className="row-title">{option}</span>
+                    <span className="row-title">{t((['choice.correction.always','choice.correction.end','choice.correction.request'] as const)[index])}</span>
                   </span>
                   {option === correctionStyle ? <Check aria-hidden="true" size={20} /> : null}
                 </button>
@@ -323,19 +341,19 @@ export function OnboardingForm({
 
       {step === 3 ? (
         <section className="section">
-          <h2 className="section-title">Preferências iniciais</h2>
+          <h2 className="section-title">{t('onboarding.preferences')}</h2>
           <div className="settings-card">
             <label className="switch-row">
               <span>
-                <strong>Áudio da IA</strong>
-                <small>Voz natural da IA para ouvir pronúncia e perguntas.</small>
+                <strong>{t('preferences.audio')}</strong>
+                <small>{t('preferences.audioDescription')}</small>
               </span>
               <input checked={audioEnabled} onChange={(event) => setAudioEnabled(event.target.checked)} type="checkbox" />
             </label>
             <label className="switch-row">
               <span>
-                <strong>Mostrar transcrição</strong>
-                <small>Você lê junto enquanto escuta.</small>
+                <strong>{t('preferences.transcript')}</strong>
+                <small>{t('preferences.transcriptDescription')}</small>
               </span>
               <input
                 checked={transcriptEnabled}
@@ -345,8 +363,8 @@ export function OnboardingForm({
             </label>
             <label className="switch-row">
               <span>
-                <strong>Memória do calendário</strong>
-                <small>A IA usa feedbacks passados para sugerir temas.</small>
+                <strong>{t('preferences.memory')}</strong>
+                <small>{t('preferences.memoryDescription')}</small>
               </span>
               <input
                 checked={calendarMemoryEnabled}
@@ -364,17 +382,17 @@ export function OnboardingForm({
         <div className="choice-actions">
           {step > 1 ? (
             <button className="outline-button" disabled={isSaving} onClick={() => setStep((current) => (current - 1) as 1 | 2)} type="button">
-              Voltar
+              {t('common.back')}
             </button>
           ) : null}
           {step < 3 ? (
             <button className="green-button full-button" disabled={!canContinue} onClick={() => setStep((current) => (current + 1) as 2 | 3)} type="button">
-              Continuar
+              {t('common.continue')}
             </button>
           ) : (
             <button className="green-button full-button" disabled={isSaving || !name.trim()} onClick={submit} type="button">
-              {isSaving ? <SpiralSpinner label="Salvando perfil..." size={20} /> : null}
-              {isSaving ? "Salvando perfil..." : "Salvar e continuar"}
+              {isSaving ? <SpiralSpinner label={t('onboarding.saving')} size={20} /> : null}
+              {isSaving ? t('onboarding.saving') : t('onboarding.saveContinue')}
             </button>
           )}
         </div>

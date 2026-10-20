@@ -1,5 +1,14 @@
 import type { TeableClient, TeableRecord } from "@/lib/supabase/client";
 import type { WordFields } from "./conversations";
+import {
+  detectHuntWordsInMessage,
+  parseHuntWords,
+  type NativeLanguageCode,
+  type HuntWord,
+} from "@talkito/contracts";
+
+export { detectHuntWordsInMessage, parseHuntWords };
+export type { HuntWord };
 
 function parseVocabularyForms(value: string | undefined): string[] {
   if (!value) return [];
@@ -13,34 +22,6 @@ function parseVocabularyForms(value: string | undefined): string[] {
   }
 }
 
-export type HuntWord = {
-  wordId: string;
-  lemma: string;
-  translation: string;
-  forms: string[];
-};
-
-export const HUNT_WORD_COUNT = 2;
-export const MAX_HUNT_WORDS = 3;
-
-export function parseHuntWords(raw: unknown): HuntWord[] {
-  if (!raw) return [];
-  if (Array.isArray(raw)) {
-    return raw.filter((item): item is HuntWord =>
-      Boolean(item && typeof item === "object" && "wordId" in item && "lemma" in item)
-    );
-  }
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      return parseHuntWords(parsed);
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
-
 export async function selectHuntWords(
   client: TeableClient,
   userId: string,
@@ -48,9 +29,12 @@ export async function selectHuntWords(
   options: {
     specificWordIds?: string[];
     count?: number;
+    unusedOnly?: boolean;
+    nativeLanguageCode?: NativeLanguageCode;
   } = {}
 ): Promise<HuntWord[]> {
-  const targetCount = Math.min(MAX_HUNT_WORDS, Math.max(1, options.count ?? HUNT_WORD_COUNT));
+  const targetCount = Math.max(0, Math.floor(options.count ?? 0));
+  if (!options.specificWordIds?.length && targetCount === 0) return [];
   let words: TeableRecord<WordFields>[] = [];
   if (typeof client.listRecordsWhereAll === "function") {
     words = await client.listRecordsWhereAll<WordFields>("words", [
@@ -67,18 +51,13 @@ export async function selectHuntWords(
 
   if (options.specificWordIds && options.specificWordIds.length > 0) {
     const idSet = new Set(options.specificWordIds);
-    const chosen = words.filter((w) => idSet.has(w.id)).slice(0, MAX_HUNT_WORDS);
+    const chosen = words.filter((w) => idSet.has(w.id));
     if (chosen.length > 0) {
-      return chosen.map(toHuntWord);
+      return presentHuntWords(chosen, userId, profileId, options.nativeLanguageCode);
     }
   }
 
-  const valid = words.filter((w) => {
-    const lemma = (w.fields.lemma || "").trim();
-    if (!lemma) return false;
-    if (w.fields.review_state === "suspended") return false;
-    return true;
-  });
+  const valid = words.filter((word) => isHuntWordEligible(word.fields, options.unusedOnly === true));
 
   if (!valid.length) return [];
 
@@ -89,7 +68,26 @@ export async function selectHuntWords(
     return scoreB - scoreA;
   });
 
-  return sorted.slice(0, targetCount).map(toHuntWord);
+  return presentHuntWords(sorted.slice(0, targetCount), userId, profileId, options.nativeLanguageCode);
+}
+
+async function presentHuntWords(words: TeableRecord<WordFields>[], userId: string, profileId: string, nativeLanguageCode?: NativeLanguageCode): Promise<HuntWord[]> {
+  if (!nativeLanguageCode || words.every(word => (word.fields.translation_locale ?? 'pt-BR') === nativeLanguageCode)) return words.map(toHuntWord);
+  const { listSensesByWordIds } = await import('./word-senses');
+  const { projectSensesForNativeLanguage } = await import('./sense-localizations');
+  const sensesByWord = await listSensesByWordIds(words.map(word => word.id));
+  const localized = await projectSensesForNativeLanguage({ userId, profileId, words, sensesByWord, nativeLanguageCode });
+  return words.map(word => {
+    const senses = localized.get(word.id) ?? [];
+    const primary = senses.find(sense => sense.fields.is_primary) ?? senses[0];
+    return { ...toHuntWord(word), translation: primary?.fields.translation ?? word.fields.translation ?? '' };
+  });
+}
+
+export function isHuntWordEligible(fields: { lemma?: string; review_state?: string; total_uses?: number }, unusedOnly = false) {
+  const lemma = (fields.lemma || "").trim();
+  if (!lemma || fields.review_state === "suspended") return false;
+  return !unusedOnly || Number(fields.total_uses ?? 0) === 0;
 }
 
 function priorityScore(fields: WordFields, now: number): number {
@@ -112,21 +110,4 @@ function toHuntWord(record: TeableRecord<WordFields>): HuntWord {
     translation: record.fields.translation || "",
     forms: formsWithoutLemma
   };
-}
-
-export function detectHuntWordsInMessage(
-  message: string,
-  huntWords: HuntWord[]
-): HuntWord[] {
-  if (!message.trim() || !huntWords.length) return [];
-  const normalizedMessage = message.toLowerCase().normalize("NFC");
-
-  return huntWords.filter((hw) => {
-    const candidates = [hw.lemma, ...hw.forms].map((f) => f.trim()).filter(Boolean);
-    return candidates.some((candidate) => {
-      const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const regex = new RegExp(`(^|[^\\p{L}\\p{N}_])${escaped}([^\\p{L}\\p{N}_]|$)`, "iu");
-      return regex.test(normalizedMessage);
-    });
-  });
 }

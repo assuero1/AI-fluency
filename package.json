@@ -2,6 +2,10 @@
   "name": "ai-fluency",
   "version": "0.1.0",
   "private": true,
+  "workspaces": [
+    "mobile",
+    "packages/*"
+  ],
   "engines": {
     "node": ">=20.19.0 <23"
   },
@@ -12,6 +16,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run",
+    "test:tts:openrouter": "node scripts/test-openrouter-tts.mjs",
     "test:integration": "node scripts/run-qa-integration.mjs",
     "test:isolation": "node scripts/verify-multitenant-isolation.mjs --env .env.qa.local",
     "test:e2e": "playwright test",
@@ -36,12 +41,13 @@
     "supabase:apply-schema": "node scripts/apply-supabase-schema.mjs"
   },
   "dependencies": {
+    "@talkito/contracts": "*",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.112.3",
     "lucide-react": "^0.468.0",
     "next": "^15.0.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
     "server-only": "^0.0.1",
     "web-push": "^3.6.7"
   },
@@ -53,6 +59,7 @@
     "@types/web-push": "^3.6.4",
     "eslint": "^9.0.0",
     "eslint-config-next": "^15.0.0",
+    "expo-router": "57.0.19",
     "typescript": "^5.6.0",
     "vitest": "^4.1.10"
   }

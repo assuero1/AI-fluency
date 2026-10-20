@@ -32,7 +32,7 @@ async function createAuthState(baseURL: string) {
     // config.use (serviceWorkers: "block") does NOT apply to browsers created
     // manually in globalSetup — without this the PWA sw.js reloads the page and
     // wipes the filled form.
-    const context = await browser.newContext({ baseURL, serviceWorkers: "block" });
+    const context = await browser.newContext({ baseURL, serviceWorkers: "block", locale: "pt-BR" });
     const page = await context.newPage();
     await page.goto("/login");
     await page.getByPlaceholder("Email").fill(email);

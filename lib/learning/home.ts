@@ -1,15 +1,20 @@
+import { translateUi, interfaceLocaleFor, normalizeNativeLanguage, type InterfaceLocale, type NativeLanguageCode, type UiMessageKey } from "@talkito/contracts";
+import { getLanguageRequest, assertOriginalContentCompatibility } from './language-context';
 import { getConnectionStatus } from "@/lib/settings/status";
 import { getTeableClient, TeableRecord } from "@/lib/supabase/client";
 import { getActiveLanguageProfile, getDailyNewCardsQuota, getSessionUser } from "./profile";
 import type { ConversationFields } from "./conversations";
 import { getPracticeActivity } from "./practice-activity";
 import { summarizeDailyQueue, type DailyQueueSessionFields } from "./daily-queue";
-import { resolveTimeZone } from "./tz";
+import { dateKeyInTimeZone, resolveTimeZone } from "./tz";
 import { computeDailyGoalProgress, normalizeDailyGoalMinutes } from "./daily-goal";
 import { buildDailyQuests, summarizeDayPractice, toQuestInputs } from "./quests";
-import { STREAK_MILESTONES, syncStreakForUser } from "./streak";
+import { syncStreakForUser } from "./streak";
+import { acknowledgedMilestonesForProfile, nextUnacknowledgedStreakMilestone } from "./streak-milestone-ack";
+import { isHuntWordEligible } from "./word-hunting";
 
 export type TopicFields = {
+  native_language_code?: import("@talkito/contracts").NativeLanguageCode;
   Name?: string;
   user_id: string;
   language_profile_id: string;
@@ -23,6 +28,8 @@ export type TopicFields = {
 };
 
 export type DailyFeedbackFields = {
+  native_language_code?: import("@talkito/contracts").NativeLanguageCode;
+  content_language_snapshots?: string;
   user_id: string;
   language_profile_id: string;
   date: string;
@@ -56,6 +63,7 @@ export type WordFields = {
 };
 
 export type HomeSuggestion = {
+  nativeLanguageCode?: NativeLanguageCode;
   id?: string;
   title: string;
   meta: string;
@@ -68,6 +76,7 @@ export type HomeSuggestion = {
 export async function getHomeData() {
   const client = getTeableClient();
   const user = await getSessionUser();
+  const uiLocale = interfaceLocaleFor(normalizeNativeLanguage(user.fields.native_language_code));
   const timeZone = resolveTimeZone(user.fields.timezone);
   const profile = await getActiveLanguageProfile(user);
 
@@ -77,16 +86,20 @@ export async function getHomeData() {
         { field: "language_profile_id", value: profile.id }
       ]
     : null;
-  const [topics, feedbacks, words, conversations, sessions] = scopeFilters
+  const [topics, feedbacks, words, conversations, sessions, milestoneEvents] = scopeFilters
     ? await Promise.all([
         client.listRecordsWhereAll<TopicFields>("topics", scopeFilters),
         client.listRecordsWhereAll<DailyFeedbackFields>("dailyFeedbacks", scopeFilters),
         client.listRecordsWhereAll<WordFields>("words", scopeFilters),
         client.listRecordsWhereAll<ConversationFields>("conversations", scopeFilters),
-        client.listRecordsWhereAll<DailyQueueSessionFields>("practiceSessions", scopeFilters)
+        client.listRecordsWhereAll<DailyQueueSessionFields & { ended_at?: string }>("practiceSessions", scopeFilters),
+        client.listRecordsWhereAll<{ event_name?: string; payload?: unknown }>("appEvents", [{ field: "user_id", value: user.id }])
       ])
-    : [[], [], [], [], []];
+    : [[], [], [], [], [], []];
 
+  const request = await getLanguageRequest();
+  for (const topic of topics) assertOriginalContentCompatibility(request, topic.fields.native_language_code);
+  for (const feedback of feedbacks) assertOriginalContentCompatibility(request, feedback.fields.native_language_code);
   const profileTopics = topics;
   const profileFeedbacks = feedbacks;
   const profileWords = words;
@@ -101,14 +114,18 @@ export async function getHomeData() {
       : Promise.resolve(null)
   ]);
   const practice = getPracticeActivity(
-    conversations
+    [...conversations
       .filter((conversation) => conversation.fields.status === "completed")
       .map((conversation) => conversation.fields.ended_at || conversation.fields.started_at),
+      ...sessions.filter((session) => session.fields.status === 'completed' && ['flashcards', 'new_words'].includes(session.fields.type ?? ''))
+        .map((session) => session.fields.ended_at || session.fields.started_at)],
     { timeZone }
   );
-  const milestoneToCelebrate = STREAK_MILESTONES.find(
-    (milestone) => practiceStreak.streak >= milestone && milestone > Number(user.fields.milestone_seen ?? 0)
-  ) ?? null;
+  const acknowledgedMilestones = acknowledgedMilestonesForProfile(
+    milestoneEvents.map((event) => event.fields),
+    profile?.id ?? "",
+  );
+  const milestoneToCelebrate = nextUnacknowledgedStreakMilestone(practiceStreak.streak, acknowledgedMilestones);
 
   // Meta diária + missões avaliadas sobre o MESMO snapshot dos hooks de XP.
   const daySummary = summarizeDayPractice({
@@ -126,7 +143,7 @@ export async function getHomeData() {
     flashcardSeconds: daySummary.flashcardSecondsToday,
     newWordsSeconds: daySummary.newWordsSecondsToday
   });
-  const quests = buildDailyQuests(toQuestInputs(daySummary, user.id));
+  const quests = buildDailyQuests(toQuestInputs(daySummary, user.id), uiLocale);
   const weekConversations = conversations.filter(
     (conversation) => conversation.fields.status === "completed" && isWithinDays(conversation.fields.ended_at || conversation.fields.started_at, 7)
   ).length;
@@ -149,16 +166,19 @@ export async function getHomeData() {
           weeklyWordGoal: profile.fields.weekly_word_goal
         }
       : null,
-    suggestions: buildSuggestions(profileTopics, profile?.fields.calendar_memory_enabled ? recentFeedback : null, profileWords, dailyQueue),
+    suggestions: buildSuggestions(profileTopics, profile?.fields.calendar_memory_enabled ? recentFeedback : null, profileWords, dailyQueue, uiLocale),
     feedback: {
       hasFeedback: Boolean(recentFeedback),
       correctionScore: Number(recentFeedback?.fields.correction_score ?? 0),
       recurringErrors: parseCount(recentFeedback?.fields.recurring_errors) ?? 0,
       newWords: Number(recentFeedback?.fields.new_words_count ?? 0),
+      nativeLanguageCode: recentFeedback?.fields.native_language_code ?? "pt-BR",
       recentFocus: recentFeedback?.fields.recommended_focus ?? ""
     },
     words: {
+      vocabularyCount: profileWords.length,
       totalUsed: profileWords.reduce((sum, word) => sum + Number(word.fields.total_uses ?? 0), 0),
+      availablePracticeWords: countAvailablePracticeWords(profileWords),
       weeklyNew: weeklyNewWords,
       mostRecent: topWord
         ? {
@@ -172,6 +192,7 @@ export async function getHomeData() {
       streak: practiceStreak.streak,
       practicedToday: practiceStreak.practicedToday,
       activityDays: practice.activityDays,
+      milestoneDay: dateKeyInTimeZone(new Date(), timeZone),
       milestoneToCelebrate
     },
     today: {
@@ -193,26 +214,33 @@ export async function getHomeData() {
   };
 }
 
+export function countAvailablePracticeWords(words: Array<TeableRecord<WordFields>>) {
+  return words.filter((word) => isHuntWordEligible(word.fields, true)).length;
+}
+
 export function buildSuggestions(
   topics: TeableRecord<TopicFields>[],
   feedback: TeableRecord<DailyFeedbackFields> | null,
   words: TeableRecord<WordFields>[],
-  dailyQueue?: { dueCount: number; newCount: number } | null
+  dailyQueue?: { dueCount: number; newCount: number } | null,
+  locale: InterfaceLocale = "pt-BR"
 ) {
   const saved = [...topics].sort((a, b) => dateValue(b.fields.created_at) - dateValue(a.fields.created_at)).map<HomeSuggestion>((topic, index) => ({
     id: topic.id,
-    title: topic.fields.title || topic.fields.Name || "Conversa livre",
-    meta: topic.fields.reason || "Tema salvo para sua prática.",
-    badge: sourceLabel(topic.fields.source),
+    nativeLanguageCode: topic.fields.native_language_code ?? "pt-BR",
+    title: topic.fields.title || topic.fields.Name || translateUi(locale, "server.home.freeConversation"),
+    meta: topic.fields.reason || translateUi(locale, "server.home.savedTopic"),
+    badge: sourceLabel(topic.fields.source, locale),
     tone: index === 1 ? "warning" : index === 2 ? "info" : "primary",
     source: topic.fields.source || "ai_suggestion",
     reason: topic.fields.reason || ""
   }));
   const feedbackSuggestions = feedback
-    ? parseSuggestedTopics(feedback.fields.suggested_topics).map<HomeSuggestion>((item) => ({
+    ? parseSuggestedTopics(feedback.fields.suggested_topics, locale).map<HomeSuggestion>((item) => ({
+        nativeLanguageCode: feedback.fields.native_language_code ?? "pt-BR",
         title: item.title,
         meta: item.reason,
-        badge: "Calendário",
+        badge: translateUi(locale, "server.home.calendar"),
         tone: "primary",
         source: "calendar_based",
         reason: item.reason
@@ -226,14 +254,14 @@ export function buildSuggestions(
     .filter(Boolean);
   const wordSuggestion: HomeSuggestion[] = dueWords.length
     ? [{
-        title: `Revisar: ${dueWords.join(", ")}`,
+        title: translateUi(locale, "server.home.review", { words: dueWords.join(", ") }),
         meta: dailyQueue && dailyQueue.dueCount + dailyQueue.newCount > 0
-          ? `Hoje: ${dailyQueue.dueCount} revisões + ${dailyQueue.newCount} novas na sua fila.`
-          : "Palavras com revisão pendente no seu vocabulário.",
-        badge: "Palavras fracas",
+          ? translateUi(locale, "server.home.queue", { due: String(dailyQueue.dueCount), new: String(dailyQueue.newCount) })
+          : translateUi(locale, "server.home.pendingWords"),
+        badge: translateUi(locale, "server.home.weakWords"),
         tone: "warning",
         source: "weak_words",
-        reason: `Use em contexto estas palavras: ${dueWords.join(", ")}.`
+        reason: translateUi(locale, "server.home.useContext", { words: dueWords.join(", ") })
       }]
     : [];
 
@@ -257,27 +285,24 @@ function parseCount(value: string | undefined) {
   }
 }
 
-function parseSuggestedTopics(value: string | undefined) {
+function parseSuggestedTopics(value: string | undefined, locale: InterfaceLocale = "pt-BR") {
   if (!value) return [] as Array<{ title: string; reason: string }>;
   try {
     const parsed = JSON.parse(value) as Array<{ title?: string; reason?: string }>;
     return Array.isArray(parsed)
-      ? parsed.filter((item) => item.title?.trim()).map((item) => ({ title: item.title!.trim(), reason: item.reason?.trim() || "Sugestão do feedback diário." }))
+      ? parsed.filter((item) => item.title?.trim()).map((item) => ({ title: item.title!.trim(), reason: item.reason?.trim() || translateUi(locale, "server.home.feedbackSuggestion") }))
       : [];
   } catch {
     return [];
   }
 }
 
-function sourceLabel(source: string | undefined) {
-  const labels: Record<string, string> = {
-    calendar_based: "Calendário",
-    weak_words: "Palavras fracas",
-    recurring_error: "Erro recorrente",
-    user_custom: "Seu tema",
-    ai_suggestion: "IA"
+function sourceLabel(source: string | undefined, locale: InterfaceLocale) {
+  const labels: Record<string, UiMessageKey> = {
+    calendar_based: 'server.home.calendar', weak_words: 'server.home.weakWords',
+    recurring_error: 'server.home.recurringError', user_custom: 'server.home.yourTopic', ai_suggestion: 'server.home.ai',
   };
-  return labels[source ?? ""] ?? "Sugestão";
+  return translateUi(locale, labels[source ?? ''] ?? 'server.home.suggestion');
 }
 
 function uniqueSuggestions(suggestions: HomeSuggestion[]) {

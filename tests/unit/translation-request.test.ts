@@ -34,3 +34,9 @@ describe("requestTranslation", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
+
+it('links historical message translation to its owned immutable conversation snapshot', async () => {
+  const fetcher = vi.fn().mockResolvedValue(jsonResponse(200, {ok:true,translation:'Hola.'}));
+  await requestTranslation('Hello.', 'en', {fetcher, conversationId:'old-conversation', messageId:'old-message'});
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({text:'Hello.',sourceLanguage:'en',conversationId:'old-conversation',messageId:'old-message'});
+});

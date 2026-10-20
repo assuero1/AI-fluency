@@ -1,3 +1,4 @@
+import { translateUi, type InterfaceLocale } from "@talkito/contracts";
 export const speechLocales: Record<string, string> = {
   en: "en-US",
   es: "es-ES",
@@ -26,15 +27,15 @@ export function speechLanguageName(languageCode: string | undefined) {
   return speechLanguageNames[languageCode?.toLowerCase() ?? ""] ?? "inglês (Estados Unidos)";
 }
 
-export function speechRecognitionErrorMessage(error: string | undefined) {
+export function speechRecognitionErrorMessage(error: string | undefined, locale: InterfaceLocale = "pt-BR") {
   if (error === "not-allowed" || error === "service-not-allowed") {
-    return "Permissão do microfone negada. Você ainda pode digitar normalmente.";
+    return translateUi(locale, "speech.denied");
   }
-  if (error === "no-speech") return "Nenhuma fala foi detectada. Tente novamente ou digite sua mensagem.";
-  if (error === "audio-capture") return "Nenhum microfone disponível. Você ainda pode digitar normalmente.";
-  if (error === "network") return "O reconhecimento de voz perdeu a conexão. Tente novamente ou digite sua mensagem.";
+  if (error === "no-speech") return translateUi(locale, "speech.noSpeech");
+  if (error === "audio-capture") return translateUi(locale, "speech.noMicrophone");
+  if (error === "network") return translateUi(locale, "speech.network");
   if (error === "aborted") return null;
-  return "Não foi possível transcrever sua fala. Tente novamente ou use a digitação.";
+  return translateUi(locale, "speech.failed");
 }
 
 function isNoSpaceLanguage(languageCode: string | undefined) {

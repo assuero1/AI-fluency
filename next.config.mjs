@@ -26,4 +26,10 @@ const nextConfig = {
   }
 };
 
-export default nextConfig;
+// Keep production verification builds from overwriting the running dev server.
+const configForPhase = (phase) => ({
+  ...nextConfig,
+  distDir: process.env.TALKITO_QA_DIST_DIR || (phase === 'phase-development-server' ? '.next-dev' : '.next'),
+});
+
+export default configForPhase;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useUiLanguage } from "./LanguageProvider";
 import { LoadingDots } from "@/components/LoadingDots";
 
 export type LoadingPalette = "brand" | "chat" | "calendario" | "palavras" | "progresso" | "neutral";
@@ -33,13 +34,14 @@ export function LoadingScene({
   srText?: string;
   variant?: "screen" | "overlay" | "inline";
 }) {
+  const { t } = useUiLanguage();
   const [ready, setReady] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [tipIndex, setTipIndex] = useState(0);
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReducedMotion(query.matches);
+    queueMicrotask(() => setReducedMotion(query.matches));
     const onChange = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
@@ -72,7 +74,7 @@ export function LoadingScene({
           : null}
       </span>
       {title ? <strong className="loading-scene-title">{title}</strong> : null}
-      <LoadingDots srText={srText ?? title ?? "Carregando..."} />
+      <LoadingDots srText={srText ?? title ?? t("common.loading")} />
       {note ? <span className="loading-scene-note">{note}</span> : null}
       {tips && tips.length > 0 ? <span aria-live="polite" className="loading-scene-tip">{tips[tipIndex]}</span> : null}
     </>

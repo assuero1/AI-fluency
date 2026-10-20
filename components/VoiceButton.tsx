@@ -1,5 +1,7 @@
 "use client";
 
+import { useUiLanguage } from "./LanguageProvider";
+import { translateUi, type InterfaceLocale } from "@talkito/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Pause, Play, RotateCcw, Volume2 } from "lucide-react";
 import { applyAudioRate } from "@/lib/learning/audio-policy";
@@ -41,7 +43,9 @@ function Wave({ playing = false }: { playing?: boolean }) {
   );
 }
 
-export function VoiceButton({ text, label = "Ouvir", compact = false, languageCode, preload = false, playbackRate, onPlayback, onAudioFailure, onPlaybackEnd }: VoiceButtonProps) {
+export function VoiceButton({ text, label, compact = false, languageCode, preload = false, playbackRate, onPlayback, onAudioFailure, onPlaybackEnd }: VoiceButtonProps) {
+  const { locale, t } = useUiLanguage();
+  label = label ?? t("wu.voice.listen");
   const preferredRate = useAudioRate();
   const effectiveRate = playbackRate ?? preferredRate;
   const unlockHandleRef = useRef<ReturnType<typeof unlockAudioForPlayback> | null>(null);
@@ -94,18 +98,17 @@ export function VoiceButton({ text, label = "Ouvir", compact = false, languageCo
     // reproduzca la URL anterior.
     const urlChanged = audioUrlRef.current !== null && audioUrlRef.current !== audioUrl;
     audioUrlRef.current = audioUrl;
-    audio.preload = "auto";
-    audio.src = audioUrl;
-    audio.onended = () => {
+    configureAudio(audio, audioUrl, {
+    ended: () => {
       if (audioRef.current === audio) { setStatus("ended"); releaseActiveVoice(ownerRef.current); onPlaybackEnd?.(); }
-    };
-    audio.oncanplay = () => {
+    },
+    canplay: () => {
       if (audioRef.current === audio) setStatus((previous) => previous === "loading" || previous === "idle" ? "ready" : previous);
-    };
-    audio.onpause = () => {
+    },
+    pause: () => {
       if (audioRef.current === audio && !audio.ended) setStatus((previous) => previous === "playing" ? "paused" : previous);
-    };
-    audio.onerror = () => {
+    },
+    error: () => {
       if (audioRef.current !== audio) return;
       // Falha de preload fica silenciosa; só falha iniciada pelo usuário vira telemetria.
       const requested = playbackRequestedRef.current;
@@ -113,10 +116,9 @@ export function VoiceButton({ text, label = "Ouvir", compact = false, languageCo
       setStatus("error");
       onAudioFailure?.();
       if (requested) reportVoiceFailure(text, languageCode, "audio element error");
-    };
-    audio.load();
+    }});
     if (urlChanged) {
-      audio.currentTime = 0;
+      resetAudioPosition(audio);
       setStatus("idle");
     } else if (audio.readyState >= 3) {
       setStatus("ready");
@@ -205,12 +207,12 @@ export function VoiceButton({ text, label = "Ouvir", compact = false, languageCo
     releaseAudio();
     audioUrlRef.current = null;
     playbackRequestedRef.current = false;
-    setStatus("idle");
+    queueMicrotask(() => setStatus("idle"));
   }, [releaseAudio, text]);
 
   useEffect(() => {
     if (!preload || !text.trim()) return;
-    void ensureAudio().catch(() => undefined);
+    queueMicrotask(() => { void ensureAudio().catch(() => undefined); });
   }, [ensureAudio, preload, text]);
 
   async function togglePlayback() {
@@ -264,7 +266,7 @@ export function VoiceButton({ text, label = "Ouvir", compact = false, languageCo
     }
   }
 
-  const accessibleLabel = voiceLabel(status, label);
+  const accessibleLabel = voiceLabel(status, label, locale);
   const icon =
     status === "loading" ? (
       <Loader2 aria-hidden="true" className="animate-spin" size={18} />
@@ -290,27 +292,43 @@ export function VoiceButton({ text, label = "Ouvir", compact = false, languageCo
     <button aria-label={accessibleLabel} className={status === "error" ? "audio-pill audio-error" : "audio-pill"} onClick={togglePlayback} type="button">
       {icon}
       <Wave playing={status === "playing"} />
-      <span aria-live="polite">{voiceStatusText(status, label)}</span>
+      <span aria-live="polite">{voiceStatusText(status, label, locale)}</span>
     </button>
   );
 }
 
-function voiceLabel(status: VoiceStatus, label: string) {
-  if (status === "loading") return "Preparando áudio";
-  if (status === "ready") return "Reproduzir áudio";
-  if (status === "playing") return "Pausar áudio";
-  if (status === "paused") return "Continuar áudio";
-  if (status === "ended") return "Reproduzir áudio novamente";
-  if (status === "error") return "Voz indisponível. Tentar novamente";
+function voiceLabel(status: VoiceStatus, label: string, locale: InterfaceLocale) {
+  if (status === "loading") return translateUi(locale, "wu.voice.loading");
+  if (status === "ready") return translateUi(locale, "wu.voice.ready");
+  if (status === "playing") return translateUi(locale, "wu.voice.playing");
+  if (status === "paused") return translateUi(locale, "wu.voice.paused");
+  if (status === "ended") return translateUi(locale, "wu.voice.ended");
+  if (status === "error") return translateUi(locale, "wu.voice.error");
   return label;
 }
 
-function voiceStatusText(status: VoiceStatus, label: string) {
-  if (status === "loading") return "preparando";
-  if (status === "ready") return "reproduzir";
-  if (status === "playing") return "tocando";
-  if (status === "paused") return "pausado";
-  if (status === "ended") return "ouvir novamente";
-  if (status === "error") return "voz indisponível";
+function voiceStatusText(status: VoiceStatus, label: string, locale: InterfaceLocale) {
+  if (status === "loading") return translateUi(locale, "wu.voice.statusLoading");
+  if (status === "ready") return translateUi(locale, "wu.voice.statusReady");
+  if (status === "playing") return translateUi(locale, "wu.voice.statusPlaying");
+  if (status === "paused") return translateUi(locale, "wu.voice.statusPaused");
+  if (status === "ended") return translateUi(locale, "wu.voice.statusEnded");
+  if (status === "error") return translateUi(locale, "wu.voice.statusError");
   return label;
+}
+
+function configureAudio(audio: HTMLAudioElement, audioUrl: string, handlers: {
+  ended: () => void; canplay: () => void; pause: () => void; error: () => void;
+}) {
+  audio.preload = "auto";
+  audio.src = audioUrl;
+  audio.onended = handlers.ended;
+  audio.oncanplay = handlers.canplay;
+  audio.onpause = handlers.pause;
+  audio.onerror = handlers.error;
+  audio.load();
+}
+
+function resetAudioPosition(audio: HTMLAudioElement) {
+  audio.currentTime = 0;
 }

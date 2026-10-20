@@ -1,0 +1,9 @@
+import fs from 'node:fs';import {context,directory} from './audit-mobile-round10-context.mjs';
+const c=await context(),{manifest:m,admin,unwrap,record,write}=c;
+if(fs.existsSync(`${directory}/spanish-seed.json`))throw Error('Already seeded');
+const p=unwrap(await admin.from('language_profiles').insert({user_id:m.userId,language_code:'es',language_name:'Espanhol',level:'Intermediário (B1)',correction_style:'Corrigir sempre',audio_enabled:false,transcript_enabled:true}).select('id').single());record([{table:'language_profiles',id:p.id}]);
+const terms=[['tranquila','tranquila'],['solamente','somente'],['lista','lista'],['tareas','tarefas'],['debe','deve'],['hay','há'],['frutas','frutas'],['estoy','estou'],['en','em'],['la','a'],['de','de'],['una','uma'],['tengo','tenho'],['y','e'],['hoy','hoje'],['casa','casa'],['comprar','comprar'],['necesito','preciso'],['para','para']];
+const words=unwrap(await admin.from('words').insert(terms.map(([lemma,translation])=>({user_id:m.userId,language_profile_id:p.id,lemma,display_text:lemma,translation,total_uses:0,review_state:'review',canonical_key:`${m.userId}:${p.id}:${lemma}`}))).select('id,lemma,translation,total_uses'));record(words.map(w=>({table:'words',id:w.id})));
+const senses=unwrap(await admin.from('word_senses').insert(words.map(w=>({user_id:m.userId,word_id:w.id,translation:w.translation,translation_locale:'pt-BR',source:'manual',is_primary:true,total_uses:0,review_state:'review'}))).select('id,word_id,total_uses,review_state,review_due_at'));record(senses.map(s=>({table:'word_senses',id:s.id})));
+unwrap(await admin.from('users').update({active_language_id:p.id}).eq('id',m.userId).eq('auth_user_id',m.authId));
+write('spanish-seed',{profileId:p.id,englishProfileId:m.profileId,words,senses,termsNote:'Synthetic known inventory; none derived from personal history.'});console.log(JSON.stringify({profileId:p.id,knownWords:words.length}));

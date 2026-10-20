@@ -12,4 +12,10 @@ describe("conversation quick actions", () => {
   it("keeps action instructions separate from learner messages", () => {
     expect(getConversationQuickActionPrompt("explain")).toContain("Explain your last response");
   });
+
+  it("uses the conversation native language for explanations", () => {
+    expect(getConversationQuickActionPrompt("explain", "es")).toContain("Use Spanish");
+    expect(getConversationQuickActionPrompt("explain", "en")).toContain("Use English");
+    expect(getConversationQuickActionPrompt("explain")).toContain("Use Portuguese");
+  });
 });

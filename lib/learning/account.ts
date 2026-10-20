@@ -1,6 +1,8 @@
+import { normalizeNativeLanguage } from '@talkito/contracts';
+import { nativeLanguageCapabilities } from './native-language';
 import { randomUUID } from "node:crypto";
 import { getConnectionStatus } from "@/lib/settings/status";
-import { getTeableClient, safeUpdateRecord, TeableRecord } from "@/lib/supabase/client";
+import { getTeableClient, safeUpdateRecord, TeableRecord, TeableRequestError } from "@/lib/supabase/client";
 import { normalizeDailyGoalMinutes } from "./daily-goal";
 import type { TeableTableKey } from "@/lib/supabase/tables";
 import type { ConversationFields, CorrectionFields, MessageFields, WordFields, WordOccurrenceFields, WordUsageSummaryFields } from "./conversations";
@@ -61,7 +63,10 @@ export async function getProfileSettings() {
   const ownProfiles = profiles.filter((profile) => profile.fields.user_id === user.id);
 
   return {
+    capabilities: { nativeLanguages: nativeLanguageCapabilities(user.fields), learningContractVersion: 2 },
     user: {
+      nativeLanguageCode: normalizeNativeLanguage(user.fields.native_language_code),
+      languageSettingsVersion: user.fields.language_settings_version ?? 1,
       id: user.id,
       name: user.fields.Name ?? user.fields.name ?? "",
       timezone: user.fields.timezone ?? "America/Sao_Paulo",
@@ -78,7 +83,7 @@ export async function getProfileSettings() {
           level: activeProfile.fields.level,
           learningGoal: activeProfile.fields.learning_goal,
           correctionStyle: activeProfile.fields.correction_style,
-          audioEnabled: true,
+          audioEnabled: Boolean(activeProfile.fields.audio_enabled),
           transcriptEnabled: Boolean(activeProfile.fields.transcript_enabled),
           calendarMemoryEnabled: Boolean(activeProfile.fields.calendar_memory_enabled),
           weeklyConversationGoal: Number(activeProfile.fields.weekly_conversation_goal ?? 7),
@@ -139,9 +144,9 @@ export async function updatePreferences(input: PreferenceInput) {
     if (!isLanguageLevel(input.level)) throw new AccountValidationError("Nível de conhecimento inválido.");
     fields.level = input.level;
   }
-  // Legado: a UI não expõe mais esta preferência e as leituras forçam `true`
-  // (chat, flashcards, getProfileSettings). A escrita permanece só para
-  // compatibilidade com o onboarding e clientes antigos.
+  // Legado: a UI principal não expõe mais esta preferência. Chat e flashcards
+  // ainda podem habilitá-la, mas o perfil publicado mantém o valor persistido
+  // para que a criação de outro idioma preserve a escolha da pessoa.
   if (typeof input.audioEnabled === "boolean") fields.audio_enabled = input.audioEnabled;
   if (typeof input.transcriptEnabled === "boolean") fields.transcript_enabled = input.transcriptEnabled;
   if (typeof input.calendarMemoryEnabled === "boolean") fields.calendar_memory_enabled = input.calendarMemoryEnabled;
@@ -193,6 +198,8 @@ export async function exportPersonalData() {
       messages: data.messages,
       corrections: data.corrections,
       words: data.words,
+      wordSenses: data.wordSenses,
+      wordSenseLocalizations: data.wordSenseLocalizations,
       wordOccurrences: data.wordOccurrences,
       wordUsageSummaries: data.wordUsageSummaries,
       dailyFeedbacks: data.dailyFeedbacks,
@@ -229,59 +236,24 @@ export async function deleteLearningHistory(input: { confirmationToken?: string;
   if (!input.confirmationToken) throw new AccountValidationError("Crie uma confirmação antes de limpar o histórico.");
 
   const client = getTeableClient();
-  const data = await getScopedLearningData();
-  if (!data.profile) throw new AccountValidationError("Crie um perfil de idioma antes de limpar o histórico.");
-  const events = await client.listRecordsWhereAll<LearningHistoryEventFields>("appEvents", [{ field: "user_id", value: data.user.id }]);
-  const challenge = events.find((event) => {
-    if (event.fields.user_id !== data.user.id || event.fields.event_name !== DELETE_EVENT) return false;
-    const payload = parsePayload(event.fields.payload);
-    return payload.token === input.confirmationToken
-      && payload.scope === DELETE_SCOPE
-      && payload.language_profile_id === data.profile?.id
-      && Number(payload.expiresAt) > Date.now();
-  });
-  if (!challenge) throw new AccountValidationError("A confirmação expirou ou é inválida. Solicite uma nova confirmação.");
-
-  const eventScope: LearningHistoryEventScope = {
-    profileId: data.profile.id,
-    conversationIds: new Set(data.conversations.map((record) => record.id)),
-    topicIds: new Set(data.topics.map((record) => record.id)),
-    wordIds: new Set(data.words.map((record) => record.id)),
-    feedbackIds: new Set(data.dailyFeedbacks.map((record) => record.id))
-  };
-  const scopedEvents = events.filter(
-    (event) => event.id === challenge.id
-      || (event.fields.user_id === data.user.id && isLearningHistoryEventInScope(event.fields, eventScope))
-  );
-  const groups: Array<[TeableTableKey, Array<{ id: string }>]> = [
-    ["flashcardAttempts", data.flashcardAttempts],
-    ["flashcards", data.flashcards],
-    ["wordOccurrences", data.wordOccurrences],
-    ["wordUsageSummaries", data.wordUsageSummaries],
-    ["corrections", data.corrections],
-    ["messages", data.messages],
-    ["practiceSessions", data.practiceSessions],
-    ["conversations", data.conversations],
-    ["dailyFeedbacks", data.dailyFeedbacks],
-    ["words", data.words],
-    ["topics", data.topics],
-    ["appEvents", scopedEvents]
-  ];
-  const deleted: Record<string, number> = {};
-  for (const [table, records] of groups) {
-    for (const record of records) await client.deleteRecord(table, record.id);
-    deleted[table] = records.length;
+  const user = await getSessionUser();
+  const profile = await getActiveLanguageProfile(user);
+  if (!profile) throw new AccountValidationError("Crie um perfil de idioma antes de limpar o histórico.");
+  try {
+    return await client.deleteLearningHistoryDurably({
+      profileId: profile.id,
+      confirmationToken: input.confirmationToken,
+      confirmationPhrase: DELETE_PHRASE
+    });
+  } catch (error) {
+    const code = error instanceof TeableRequestError
+      ? (error.detail as { code?: unknown } | undefined)?.code
+      : undefined;
+    if (code === "22023") {
+      throw new AccountValidationError("A confirmação expirou ou é inválida. Solicite uma nova confirmação.");
+    }
+    throw error;
   }
-
-  await client.createEvent(data.user.id, "learning_history_deleted", {
-    deleted,
-    scope: DELETE_SCOPE,
-    language_profile_id: data.profile.id
-  });
-  return {
-    deleted,
-    preserved: ["user_profile", "language_preferences", "other_language_profiles", "connection_settings"]
-  };
 }
 
 export function isLearningHistoryEventInScope(fields: LearningHistoryEventFields, scope: LearningHistoryEventScope) {
@@ -329,6 +301,10 @@ async function getScopedLearningData() {
     client.listRecordsWhereAll<FlashcardFields>("flashcards", userFilter),
     client.listRecordsWhereAll<FlashcardAttemptFields>("flashcardAttempts", userFilter)
   ]);
+  const [wordSenses, wordSenseLocalizations] = await Promise.all([
+    client.listRecordsWhereAll<Record<string, unknown>>('wordSenses', userFilter),
+    profileScoped<Record<string, unknown>>('wordSenseLocalizations'),
+  ]);
   const conversationIds = new Set(conversations.map((item) => item.id));
   const wordIds = new Set(words.map((item) => item.id));
   const practiceSessionIds = new Set(practiceSessions.map((item) => item.id));
@@ -343,6 +319,8 @@ async function getScopedLearningData() {
     messages: messages.filter((item) => isConversationMessageInScope(item, conversationIds)),
     corrections: corrections.filter((item) => conversationIds.has(item.fields.conversation_id)),
     words,
+    wordSenses: wordSenses.filter(item => typeof item.fields.word_id === 'string' && wordIds.has(item.fields.word_id)),
+    wordSenseLocalizations: wordSenseLocalizations.filter(item => typeof item.fields.word_id === 'string' && wordIds.has(item.fields.word_id)),
     wordOccurrences: wordOccurrences.filter((item) => wordIds.has(item.fields.word_id) || conversationIds.has(item.fields.conversation_id)),
     wordUsageSummaries: wordUsageSummaries.filter((item) => wordIds.has(item.fields.word_id) || conversationIds.has(item.fields.conversation_id)),
     dailyFeedbacks,

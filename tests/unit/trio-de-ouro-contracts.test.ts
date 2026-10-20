@@ -60,7 +60,7 @@ describe("Trio de Ouro: Mecânica 2 — Unboxing de Palavras", () => {
     expect(trainer).toContain("<UnboxingCard");
     expect(trainer).toContain("revealPhase");
     expect(trainer).toContain("unboxing-grid");
-    expect(trainer).toContain("cartas reveladas");
+    expect(trainer).toContain("wu.newWords.revealed");
   });
 });
 
@@ -99,9 +99,8 @@ describe("Trio de Ouro: Loop de Conexão Transversal", () => {
   it("reforça consolidação de memória no ResumoPracticeCta (efeito Zeigarnik)", () => {
     const cta = read("components/ResumoPracticeCta.tsx");
     expect(cta).toContain("resumo-zeigarnik-card");
-    expect(cta).toContain("precisa");
-    expect(cta).toContain("de reforço");
-    expect(cta).toContain("próximas 24h");
+    expect(cta).toContain("wu.misc.reinforce");
+    expect(cta).toContain("wu.misc.reinforceAction");
   });
 
   it("renderiza a Trilha do Dia com os 3 passos na HomeDashboard", () => {
@@ -109,9 +108,9 @@ describe("Trio de Ouro: Loop de Conexão Transversal", () => {
     expect(home).toContain("<DailyTrailCard");
 
     const trail = read("components/DailyTrailCard.tsx");
-    expect(trail).toContain("Palavras Novas");
-    expect(trail).toContain("Conversar com IA");
-    expect(trail).toContain("Revisão Inteligente");
+    expect(trail).toContain("home.trailNewWords");
+    expect(trail).toContain("home.talkAI");
+    expect(trail).toContain("home.trailReview");
 
     const homeLib = read("lib/learning/home.ts");
     expect(homeLib).toContain("newWordsDone");

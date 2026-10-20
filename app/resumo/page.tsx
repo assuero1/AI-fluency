@@ -10,6 +10,7 @@ import { LearningStateError } from "@/lib/learning/access";
 import { getConversationSummary } from "@/lib/learning/feedback";
 import { formatSavedWordMeta } from "@/lib/learning/vocabulary-picker-ui";
 import { VocabularyPicker } from "@/components/VocabularyPicker";
+import { getServerUi } from "@/components/server-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -20,11 +21,12 @@ type SummaryPageProps = {
 };
 
 export default async function SummaryPage({ searchParams }: SummaryPageProps) {
+  const { t } = await getServerUi();
   const params = await searchParams;
   const conversationId = params?.conversationId;
 
   if (!conversationId) {
-    return <SummaryUnavailable message="Finalize uma conversa para gerar um resumo com dados reais da sua prática." />;
+    return <SummaryUnavailable message={t('wu.summary.noConversation')} />;
   }
 
   let data: Awaited<ReturnType<typeof getConversationSummary>>;
@@ -42,29 +44,29 @@ export default async function SummaryPage({ searchParams }: SummaryPageProps) {
   const words = data.words.slice(0, 5);
   const correctionsCount = data.corrections.length;
   const topicTitle = data.topicTitle;
-  const learnerName = data.user.fields.Name?.trim() || data.user.fields.name?.trim() || "Você";
+  const learnerName = data.user.fields.Name?.trim() || data.user.fields.name?.trim() || t('wu.profile.yourName');
   const metrics = [
     {
       value: `${feedback.fields.correction_score}/10`,
-      label: "Correções aplicadas",
+      label: t('wu.summary.appliedCorrections'),
       talkitoIcon: "check-stamp" as const,
       tone: "primary" as const
     },
     {
       value: `+${feedback.fields.new_words_count}`,
-      label: "Novas palavras",
+      label: t('wu.summary.newWords'),
       talkitoIcon: "listening-bubble" as const,
       tone: "info" as const
     },
     {
       value: String(correctionsCount),
-      label: "Erros recorrentes",
+      label: t('wu.summary.recurringErrors'),
       talkitoIcon: "clock-timer" as const,
       tone: "warning" as const
     },
     {
       value: String(data.unusedWordCount),
-      label: "Nunca usadas",
+      label: t('wu.summary.neverUsed'),
       talkitoIcon: "book-open" as const,
       tone: "info" as const
     }
@@ -73,12 +75,12 @@ export default async function SummaryPage({ searchParams }: SummaryPageProps) {
   return (
     <AppShell activeNav="chat" section="chat">
       <ResumoConfetti />
-      <ScreenHeader title="Conversa finalizada" subtitle={`${duration} min · Feedback salvo no calendário`} />
+      <ScreenHeader title={t('wu.summary.finished')} subtitle={t('wu.summary.savedToCalendar', { duration: String(duration) })} />
       <section className="section">
         <div className="celebration-hero pop-in">
           <IconBubble talkitoIcon="check-stamp" tone="primary" />
           <div className="row-copy">
-            <div className="row-title">Muito bem, {learnerName}!</div>
+            <div className="row-title">{t('wu.summary.wellDone', { name: learnerName })}</div>
             <div className="row-meta">{topicTitle}</div>
           </div>
         </div>
@@ -87,7 +89,7 @@ export default async function SummaryPage({ searchParams }: SummaryPageProps) {
         <MetricGrid metrics={metrics} />
       </section>
       <section className="section">
-        <h2 className="section-title">Feedback de hoje</h2>
+        <h2 className="section-title">{t('wu.summary.todayFeedback')}</h2>
         <div className="soft-card">
           <p className="card-copy">{feedback.fields.strengths}</p>
           <p className="card-copy mt-3">{feedback.fields.recommended_focus}</p>
@@ -95,7 +97,7 @@ export default async function SummaryPage({ searchParams }: SummaryPageProps) {
       </section>
       <VocabularyPicker conversationId={conversationId} />
       <section className="section">
-        <h2 className="section-title">Já salvas desta conversa</h2>
+        <h2 className="section-title">{t('wu.summary.savedWords')}</h2>
         <div className="row-list">
           {words.length > 0 ? (
             words.map((word) => (
@@ -108,7 +110,7 @@ export default async function SummaryPage({ searchParams }: SummaryPageProps) {
               />
             ))
           ) : (
-            <div className="row-meta">Nenhuma palavra nova foi capturada nessa conversa.</div>
+            <div className="row-meta">{t('wu.summary.noWords')}</div>
           )}
         </div>
       </section>
@@ -119,26 +121,27 @@ export default async function SummaryPage({ searchParams }: SummaryPageProps) {
       ) : null}
       <div className="choice-list">
         <Link className="outline-button full-button" href="/calendario">
-          Ver no calendário
+          {t('wu.summary.viewCalendar')}
         </Link>
       </div>
     </AppShell>
   );
 }
 
-function SummaryUnavailable({ message }: { message: string }) {
+async function SummaryUnavailable({ message }: { message: string }) {
+  const { t } = await getServerUi();
   return (
     <AppShell activeNav="chat" section="chat">
       <section className="section empty-state summary-unavailable">
         <IconBubble talkitoIcon="alert-badge" tone="info" />
-        <h1 className="title">Resumo indisponível</h1>
+        <h1 className="title">{t('wu.summary.unavailable')}</h1>
         <p className="row-meta">{message}</p>
         <div className="choice-list summary-unavailable-actions">
           <Link className="green-button full-button" href="/">
-            Escolher um tema
+            {t('wu.summary.chooseTopic')}
           </Link>
           <Link className="outline-button full-button" href="/chat">
-            Voltar ao chat
+            {t('wu.summary.backChat')}
           </Link>
         </div>
       </section>

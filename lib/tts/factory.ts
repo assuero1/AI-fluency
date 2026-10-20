@@ -2,10 +2,12 @@ import { getEnv } from "@/lib/env";
 import { DeepInfraTTSProvider } from "./deepinfra/provider";
 import { DeepInfraKokoroTTSProvider } from "./deepinfra-kokoro/provider";
 import { KokoroTTSProvider } from "./kokoro/provider";
+import { OpenRouterTTSProvider } from "./openrouter/provider";
 import { TTSConfigError, type TTSConnectionTestResult, type TTSProvider, type TTSProviderType, type TTSStatus } from "./types";
 
 const providers: Record<TTSProviderType, TTSProvider> = {
   "kokoro-vps": new KokoroTTSProvider(),
+  "openrouter": new OpenRouterTTSProvider(),
   "deepinfra-kokoro": new DeepInfraKokoroTTSProvider(),
   "deepinfra-chatterbox": new DeepInfraTTSProvider()
 };
@@ -20,6 +22,8 @@ function normalizeTTSProviderType(value: string | undefined): TTSProviderType {
       return "kokoro-vps";
     case "deepinfra-kokoro":
       return "deepinfra-kokoro";
+    case "openrouter":
+      return "openrouter";
     case "deepinfra":
     case "chatterbox":
     case "deepinfra-chatterbox":

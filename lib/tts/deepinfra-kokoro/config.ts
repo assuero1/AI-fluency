@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { TTSConfigError } from "@/lib/tts/types";
 import { getEnv, maskSecret } from "@/lib/env";
 
@@ -9,6 +11,9 @@ export function getDeepInfraKokoroConfig() {
     baseUrl: getEnv("DEEPINFRA_BASE_URL") ?? "https://api.deepinfra.com",
     model: getEnv("DEEPINFRA_KOKORO_MODEL") ?? "hexgrad/Kokoro-82M",
     defaultVoice,
+    // Idiomas cujo texto recebe a pausa final "..." para o Kokoro completar o
+    // fonema da última palavra (vozes truncadas afetam a percepção de corte).
+    tailPauseLanguages: parseLanguageList(getEnv("DEEPINFRA_KOKORO_TAIL_LANGS"), ["es", "fr", "it", "pt"]),
     voicesByLanguage: {
       en: getEnv("DEEPINFRA_KOKORO_VOICE_EN") ?? defaultVoice,
       es: getEnv("DEEPINFRA_KOKORO_VOICE_ES") ?? defaultVoice,
@@ -23,7 +28,7 @@ export function getDeepInfraKokoroConfig() {
     speed: clampNumber(getEnv("DEEPINFRA_KOKORO_SPEED"), 1.08, 0.25, 4),
     serviceTier: configuredChoice("DEEPINFRA_KOKORO_SERVICE_TIER", "default", ["default", "priority", "flex"]),
     requestTimeoutMs: configuredNumber("DEEPINFRA_KOKORO_TIMEOUT_MS", 35000, 1000, 120000, true),
-    cacheDir: getEnv("AUDIO_CACHE_DIR") ?? ".audio-cache",
+    cacheDir: getEnv("AUDIO_CACHE_DIR") ?? (getEnv("VERCEL") === "1" ? join(tmpdir(), ".audio-cache") : ".audio-cache"),
     cacheMaxMb: parsePositiveNumber(getEnv("AUDIO_CACHE_MAX_MB"), 200),
     cacheMaxAgeDays: parsePositiveNumber(getEnv("AUDIO_CACHE_MAX_AGE_DAYS"), 30)
   };
@@ -41,6 +46,7 @@ export function getDeepInfraKokoroStatus() {
     voicesByLanguage: config.voicesByLanguage,
     outputFormat: config.outputFormat,
     speed: config.speed,
+    tailPauseLanguages: [...config.tailPauseLanguages],
     serviceTier: config.serviceTier,
     requestTimeoutMs: config.requestTimeoutMs,
     audioCacheEnabled: Boolean(config.cacheDir)
@@ -50,6 +56,13 @@ export function getDeepInfraKokoroStatus() {
 function parsePositiveNumber(value: string | undefined, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function parseLanguageList(value: string | undefined, fallback: string[]) {
+  const raw = value?.trim().toLowerCase();
+  if (raw === undefined) return new Set(fallback);
+  if (!raw || ["none", "off", "disabled", "false"].includes(raw)) return new Set<string>();
+  return new Set(raw.split(",").map((item) => item.trim()).filter(Boolean));
 }
 
 function clampNumber(value: string | undefined, fallback: number, minimum: number, maximum: number) {

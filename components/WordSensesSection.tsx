@@ -1,38 +1,33 @@
+import { getServerUi } from "./server-ui";
 import type { WordSenseListItem } from "@/lib/learning/words";
 import { AddSenseForm } from "./AddSenseForm";
 import { Pill } from "./Pill";
-
-const reviewStateLabels: Record<WordSenseListItem["reviewState"], string> = {
-  new: "Novo",
-  learning: "Aprendendo",
-  review: "Em revisão",
-  difficult: "Difícil",
-  suspended: "Suspenso"
-};
 
 type WordSensesSectionProps = {
   wordId: string;
   senses: WordSenseListItem[];
 };
 
-export function WordSensesSection({ wordId, senses }: WordSensesSectionProps) {
+export async function WordSensesSection({ wordId, senses }: WordSensesSectionProps) {
+  const { t } = await getServerUi();
+  const reviewStateLabels = { new: t('wu.senses.new'), learning: t('wu.senses.learning'), review: t('wu.senses.review'), difficult: t('wu.senses.difficult'), suspended: t('wu.senses.suspended') } satisfies Record<WordSenseListItem['reviewState'], string>;
   return (
     <section className="section word-senses" aria-labelledby="word-senses-title">
       <div className="top-row">
-        <h2 className="section-title" id="word-senses-title">Significados</h2>
-        <Pill>{senses.length} {senses.length === 1 ? "significado" : "significados"}</Pill>
+        <h2 className="section-title" id="word-senses-title">{t('wu.words.senses')}</h2>
+        <Pill>{t('wu.senses.count', { count: senses.length })}</Pill>
       </div>
       <ul className="word-senses-list">
         {senses.map((sense, index) => (
           <li className="word-sense-item" key={sense.id || `synthetic-${index}`}>
             <div className="top-row">
               <strong>{sense.translation}</strong>
-              {sense.isPrimary ? <Pill tone="primary">Principal</Pill> : null}
+              {sense.isPrimary ? <Pill tone="primary">{t('wu.words.primary')}</Pill> : null}
             </div>
             <div className="level-pills">
-              <Pill tone={sense.needsReview ? "warning" : "default"}>{sense.needsReview ? "Revisar agora" : reviewStateLabels[sense.reviewState]}</Pill>
+              <Pill tone={sense.needsReview ? "warning" : "default"}>{sense.needsReview ? t('wu.words.reviewNow') : reviewStateLabels[sense.reviewState]}</Pill>
             </div>
-            <p className="row-meta">{sense.totalUses} {sense.totalUses === 1 ? "uso" : "usos"} · {sense.reviewStreak} {sense.reviewStreak === 1 ? "acerto seguido" : "acertos seguidos"} · {sense.lapseCount} {sense.lapseCount === 1 ? "esquecimento recente" : "esquecimentos recentes"}</p>
+            <p className="row-meta">{t('wu.senses.uses', { count: sense.totalUses })} · {t('wu.senses.streak', { count: sense.reviewStreak })} · {t('wu.senses.lapses', { count: sense.lapseCount })}</p>
             {sense.exampleSentence ? <p className="row-meta">“{sense.exampleSentence}”</p> : null}
           </li>
         ))}

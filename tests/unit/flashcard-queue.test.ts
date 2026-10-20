@@ -76,4 +76,18 @@ describe("flashcard pedagogical queue", () => {
       { cardId: "a", presentationNumber: 2, rating: "good" }
     ])).toThrow("histórico da fila não corresponde");
   });
+
+  it("preserves insertion order when eligible retries tie on dueAfterIndex", () => {
+    const attempts = [
+      ["a", 1, "forgot"], ["b", 1, "forgot"], ["c", 1, "hard"], ["d", 1, "hard"],
+      ["a", 2, "hard"], ["b", 2, "forgot"], ["e", 1, "forgot"], ["c", 2, "good"],
+      ["d", 2, "good"], ["b", 3, "good"],
+    ].map(([cardId, presentationNumber, rating]) => ({ cardId, presentationNumber: Number(presentationNumber), rating })) as Parameters<typeof rebuildFlashcardQueue>[1];
+    const rebuilt = rebuildFlashcardQueue(cards.slice(0, 5), attempts);
+    expect(rebuilt.queue).toEqual(expect.arrayContaining([
+      { cardId: "a", presentationNumber: 3, dueAfterIndex: 10 },
+      { cardId: "e", presentationNumber: 2, dueAfterIndex: 10 },
+    ]));
+    expect(rebuilt.currentItem).toMatchObject({ cardId: "a", presentationNumber: 3, dueAfterIndex: 10 });
+  });
 });

@@ -1,3 +1,4 @@
+import { isNativeLanguageCode, type NativeLanguageCode } from '@talkito/contracts';
 import "server-only";
 
 import { createChatCompletion } from "@/lib/ai/client";
@@ -17,7 +18,12 @@ export class TranslationValidationError extends Error {
   status = 400;
 }
 
-export async function translateToPortuguese(text: string, sourceLanguage: string) {
+export function translateToPortuguese(text: string, sourceLanguage: string) {
+  return translateText(text, sourceLanguage, 'pt-BR');
+}
+
+export async function translateText(text: string, sourceLanguage: string, nativeLanguageCode: NativeLanguageCode) {
+  if (!isNativeLanguageCode(nativeLanguageCode)) throw new TranslationValidationError('invalid_native_language');
   const cleanText = text.trim();
   if (!cleanText) throw new TranslationValidationError("Informe uma frase para traduzir.");
   if (cleanText.length > MAX_TRANSLATION_TEXT_LENGTH) {
@@ -25,7 +31,7 @@ export async function translateToPortuguese(text: string, sourceLanguage: string
   }
 
   const source = sourceLanguage.trim().toLowerCase().slice(0, 16) || "auto";
-  const cacheKey = `${source}\n${cleanText.normalize("NFC")}`;
+  const cacheKey = JSON.stringify([2, source, nativeLanguageCode, cleanText.normalize("NFC")]);
   const cached = translationCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     translationCache.delete(cacheKey);
@@ -40,7 +46,7 @@ export async function translateToPortuguese(text: string, sourceLanguage: string
         role: "system",
         content: [
           "Você é um tradutor para um app de aprendizado de idiomas.",
-          "Traduza fielmente a frase para português brasileiro natural.",
+          `Traduza fielmente a frase para ${{ 'pt-BR': 'português brasileiro natural', es: 'espanhol natural', en: 'inglês natural' }[nativeLanguageCode]}.`,
           "Preserve nomes, intenção, tom e pontuação.",
           "Responda somente com a tradução, sem aspas, explicações ou markdown."
         ].join("\n")

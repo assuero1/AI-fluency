@@ -27,6 +27,16 @@ vi.mock("../../lib/supabase/client", async (importOriginal) => {
 });
 
 describe("canonicalSenseKey / matchesCanonicalSenseKey", () => {
+  it("keeps surface accent distinctions and namespaces them away from legacy keys", async () => {
+    const { canonicalSurfaceSenseKey } = await import("../../lib/learning/word-senses");
+    const key = (lemma: string) => canonicalSurfaceSenseKey("user-1", "profile-1", lemma, "mesmo gloss");
+    expect(key("papa")).not.toBe(key("papá"));
+    expect(key("si")).not.toBe(key("sí"));
+    expect(key("papá")).toBe(key("papá"));
+    expect(matchesCanonicalSenseKey(canonicalSenseKey("user-1", "profile-1", "papa", "mesmo gloss"), key("papá"))).toBe(false);
+    expect(matchesCanonicalSenseKey(key("papá"), key("papá"))).toBe(true);
+  });
+
   it("builds a JSON-array key with normalized lemma and translation", () => {
     expect(canonicalSenseKey("user-1", "profile-1", "Café", "  Café da Manhã ")).toBe(
       JSON.stringify(["user-1", "profile-1", "cafe", "cafe da manha"])
@@ -62,6 +72,7 @@ describe("synthesizeLegacySense", () => {
       lemma: "banco",
       display_text: "banco",
       translation: "bank",
+      translation_locale: "pt-BR",
       part_of_speech: "noun",
       familiarity_score: 3,
       total_uses: 5,
@@ -88,6 +99,7 @@ describe("synthesizeLegacySense", () => {
       word_id: "word-1",
       sense_key: canonicalSenseKey("user-1", "profile-1", "banco", "bank"),
       translation: "bank",
+      translation_locale: "pt-BR",
       part_of_speech: "noun",
       is_primary: true,
       sense_order: 1,
@@ -276,6 +288,15 @@ describe("word senses access layer", () => {
     const created = await createWordSense({ user_id: "user-1", word_id: "word-1", sense_key: key, translation: "bank" });
 
     expect(created.id).toBe("s-existing");
+  });
+
+  it("never recovers an accent-folded conflict belonging to another word", async () => {
+    const key = canonicalSenseKey("user-1", "profile-1", "mañana", "amanhã");
+    expect(key).toBe(canonicalSenseKey("user-1", "profile-1", "manana", "amanhã"));
+    const conflict = new TeableRequestError("duplicate", 409);
+    clientFns.createRecord.mockRejectedValueOnce(conflict);
+    clientFns.listRecordsWhereAll.mockResolvedValueOnce([senseRecord("typo-sense", { word_id: "word-manana", sense_key: key })]);
+    await expect(createWordSense({ user_id: "user-1", word_id: "word-mañana", sense_key: key, translation: "amanhã" })).rejects.toBe(conflict);
   });
 
   it("rethrows the create error when the conflicting sense cannot be found", async () => {

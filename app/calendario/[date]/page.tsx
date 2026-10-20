@@ -8,6 +8,8 @@ import { MetricGrid } from "@/components/MetricGrid";
 import { Pill } from "@/components/Pill";
 import { TalkitoIcon } from "@/components/TalkitoIcon";
 import { getDailyFeedback } from "@/lib/learning/feedback";
+import { TranslationButton } from "@/components/TranslationButton";
+import { getServerUi } from "@/components/server-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +18,7 @@ type CalendarDetailPageProps = {
 };
 
 export default async function CalendarDetailPage({ params }: CalendarDetailPageProps) {
+  const { t, locale } = await getServerUi();
   const { date } = await params;
   const detail = await getDailyFeedback(date);
   if (!detail) notFound();
@@ -25,12 +28,12 @@ export default async function CalendarDetailPage({ params }: CalendarDetailPageP
 
   return (
     <AppShell activeNav="calendario" section="calendario">
-      <BackButton href={`/calendario?month=${month}`} label="Voltar ao calendário" />
+      <BackButton href={`/calendario?month=${month}`} label={t('wu.calendar.back')} />
       <section className="calendar-detail-heading">
         <IconBubble talkitoIcon="calendar-desk" tone="primary" />
         <div>
-          <h1 className="title">{formatLongDate(date)}</h1>
-          <p className="subtitle">Memória da sua prática</p>
+          <h1 className="title">{formatLongDate(date, locale)}</h1>
+          <p className="subtitle">{t('wu.calendar.practiceMemory')}</p>
         </div>
       </section>
 
@@ -40,15 +43,15 @@ export default async function CalendarDetailPage({ params }: CalendarDetailPageP
             <MetricGrid
               bordered
               metrics={[
-                { value: `${feedback.fields.correction_score}/10`, label: "correções" },
-                { value: `${feedback.fields.fluency_score}/10`, label: "fluência" },
-                { value: `+${feedback.fields.new_words_count}`, label: "palavras" }
+                { value: `${feedback.fields.correction_score}/10`, label: t('wu.common.corrections') },
+                { value: `${feedback.fields.fluency_score}/10`, label: t('wu.common.fluency') },
+                { value: `+${feedback.fields.new_words_count}`, label: t('wu.common.words') }
               ]}
             />
           </section>
 
           <section className="section">
-            <h2 className="section-title">O que a IA observou</h2>
+            <h2 className="section-title">{t('wu.calendar.observed')}</h2>
             <div className="card card-soft">
               <p className="card-copy">{feedback.fields.strengths}</p>
               <p className="row-meta">{feedback.fields.weaknesses}</p>
@@ -62,7 +65,7 @@ export default async function CalendarDetailPage({ params }: CalendarDetailPageP
                     {error}
                   </Pill>
                 ))}
-                {recurringErrors.length === 0 ? <Pill tone="primary">bom ritmo</Pill> : null}
+                {recurringErrors.length === 0 ? <Pill tone="primary">{t('wu.calendar.goodPace')}</Pill> : null}
               </div>
             </div>
           </section>
@@ -73,14 +76,36 @@ export default async function CalendarDetailPage({ params }: CalendarDetailPageP
         <section className="section">
           <EmptyState
             talkitoIcon="calendar-desk"
-            title="Nenhum feedback salvo neste dia"
-            description="As conversas finalizadas geram uma memória pedagógica no calendário."
+            title={t('wu.calendar.noFeedback')}
+            description={t('wu.calendar.noFeedbackHint')}
           />
         </section>
       )}
 
+      {detail.feedbackLanguageHistory.length ? <section className="section">
+        <h2 className="section-title">{t('ma.calendar.feedbackHistory')}</h2>
+        {detail.feedbackLanguageHistory.map((entry) => <article className="card card-soft" key={entry.conversationId} lang={entry.nativeLanguageCode}>
+          <h3 className="card-title">{t('ma.calendar.originalFeedbackLanguage', { language: t(`language.${entry.nativeLanguageCode}`) })}</h3>
+          {entry.strengths ? <p className="card-copy">{entry.strengths}</p> : null}
+          {entry.weaknesses ? <p className="row-meta">{entry.weaknesses}</p> : null}
+          {entry.recommendedFocus ? <p className="card-copy">{entry.recommendedFocus}</p> : null}
+          {entry.recurringErrors.map((error, index) => <Pill key={`${index}-${error}`} tone="warning">{error}</Pill>)}
+          {entry.suggestedTopics.map((topic, index) => <p key={`${index}-${topic.title}`} className="row-meta">{topic.title} · {topic.reason}</p>)}
+          {entry.nativeLanguageCode !== (locale === "es-ES" ? "es" : locale === "en-US" ? "en" : "pt-BR") ? <TranslationButton sourceLanguage={entry.nativeLanguageCode} text={[entry.strengths, entry.weaknesses, entry.recommendedFocus].filter(Boolean).join("\n")} /> : null}
+        </article>)}
+      </section> : null}
+
+      {detail.completedPracticeSessions.length ? <section className="section">
+        <h2 className="section-title">{t('ma.calendar.dayPractice')}</h2>
+        <div className="row-list">{detail.completedPracticeSessions.map((practice) => <div className="list-row" key={practice.id}>
+          <IconBubble talkitoIcon="book-open" tone="info" />
+          <div className="row-copy"><div className="row-title">{t(practice.type === 'new_words' ? 'ma.calendar.newWordsPractice' : 'ma.calendar.flashcardsPractice')}</div></div>
+          <Pill><TalkitoIcon name="clock-timer" size={16} /> {Math.round(practice.durationSeconds / 60)} min</Pill>
+        </div>)}</div>
+      </section> : null}
+
       <section className="section">
-        <h2 className="section-title">Conversas deste dia</h2>
+        <h2 className="section-title">{t('wu.calendar.dayConversations')}</h2>
         <div className="row-list">
           {completedConversations.length > 0 ? (
             completedConversations.map((conversation) => (
@@ -96,14 +121,14 @@ export default async function CalendarDetailPage({ params }: CalendarDetailPageP
               </div>
             ))
           ) : (
-            <div className="row-meta">Nenhuma conversa finalizada foi encontrada neste dia.</div>
+            <div className="row-meta">{t('wu.calendar.noConversations')}</div>
           )}
         </div>
       </section>
 
       {suggestedTopics.length > 0 ? (
         <section className="section">
-          <h2 className="section-title">Continue a partir daqui</h2>
+          <h2 className="section-title">{t('wu.calendar.continue')}</h2>
           <div className="row-list">
             {suggestedTopics.slice(0, 3).map((item, index) => (
               <div className="list-row" key={`${item.title}-${index}`}>
@@ -122,8 +147,8 @@ export default async function CalendarDetailPage({ params }: CalendarDetailPageP
   );
 }
 
-function formatLongDate(value: string) {
-  return new Intl.DateTimeFormat("pt-BR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(
+function formatLongDate(value: string, locale: string) {
+  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(
     new Date(`${value}T12:00:00Z`)
   );
 }

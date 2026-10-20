@@ -1,4 +1,4 @@
-import { createFixture, qaAuthCookieHeader, readFixture, recoverFixture, startQaServer, stopQaServer } from "./qa-test-runtime.mjs";
+import { establishedQaProviderOverrides, createFixture, qaAuthCookieHeader, readFixture, recoverFixture, startQaServer, stopQaServer } from "./qa-test-runtime.mjs";
 import { readEnv } from "./qa-env.mjs";
 
 const envPath = ".env.qa.local";
@@ -19,7 +19,7 @@ try {
   // (npm run test:isolation) — fixtures concorrentes não são possíveis porque
   // todos pertencem ao mesmo usuário QA (compartilham active_language_id).
   const cookieHeader = await qaAuthCookieHeader(readEnv(envPath));
-  server = await startQaServer(3013, envPath, { headers: { cookie: cookieHeader } });
+  server = await startQaServer(3013, envPath, { headers: { cookie: cookieHeader }, envOverrides: establishedQaProviderOverrides(readEnv(envPath)) });
   const api = (pathname, init = {}) =>
     fetch(`${server.baseUrl}${pathname}`, { ...init, headers: { cookie: cookieHeader, ...(init.headers ?? {}) } });
   const completedConversationId = fixture.records.TEABLE_CONVERSATIONS_TABLE_ID[1];
@@ -123,9 +123,30 @@ try {
   });
   const flashcardCompleteBody = await flashcardComplete.json();
   assert(flashcardComplete.ok && flashcardCompleteBody.presentationCount === 2 && flashcardCompleteBody.uniqueCardCount === 2, "flashcard completion derives metrics from persisted attempts");
-  const reviewedWords = await api(`/api/words`);
-  const reviewedWordsBody = await reviewedWords.json();
-  assert(reviewedWords.ok && reviewedWordsBody.words?.every((word) => word.reviewIntervalDays === 1 && word.reviewStreak === 1 && word.reviewVersion === "srs-v2" && word.lastRating === "good"), "flashcard completion persists versioned adaptive review fields");
+  const reviewedWordResponses = await Promise.all([
+    api(`/api/words?q=fixture&page=1`),
+    api(`/api/words?q=practice&page=1`)
+  ]);
+  const reviewedWordBodies = await Promise.all(reviewedWordResponses.map((response) => response.json()));
+  const reviewedFixtureWords = reviewedWordBodies.flatMap((body) => body.words ?? []);
+  const reviewedFixtureWordState = reviewedFixtureWords.map((word) => ({
+    displayText: word.displayText,
+    reviewIntervalDays: word.reviewIntervalDays,
+    reviewStreak: word.reviewStreak,
+    reviewVersion: word.reviewVersion,
+    lastRating: word.lastRating
+  }));
+  assert(
+    reviewedWordResponses.every((response) => response.ok) &&
+      reviewedFixtureWords.length === 2 &&
+      reviewedFixtureWords.every((word) =>
+        word.reviewIntervalDays === 3 &&
+        word.reviewStreak === 1 &&
+        word.reviewVersion === "srs-v2" &&
+        word.lastRating === "good"
+      ),
+    `flashcard completion persists versioned adaptive review fields on the two-card deck (${JSON.stringify(reviewedFixtureWordState)})`
+  );
 
   const invalidAudio = await api(`/api/voice/${"a".repeat(64)}`);
   assert(invalidAudio.status === 404, "unknown cached audio is rejected");
@@ -134,7 +155,7 @@ try {
   const populatedExport = await api(`/api/export`);
   const populatedExportBody = await populatedExport.json();
   assert(populatedExport.ok, "a populated personal export is available");
-  assert(populatedExportBody.schemaVersion === 3, "personal export declares its schema version");
+  assert(populatedExportBody.schemaVersion === 4, "personal export declares its schema version");
   assert(populatedExportBody.language?.code === "en", "personal export declares the active language");
   assert(populatedExportBody.learningHistory?.flashcards?.length === 2 && populatedExportBody.learningHistory?.flashcardAttempts?.length === 2, "personal export includes flashcards and attempts");
   assert(populatedExportBody.learningHistory?.flashcardAttempts?.some((attempt) => attempt.fields?.audio_replay_count === 2 && attempt.fields?.used_slow_audio === true && attempt.fields?.answered_after_audio_replay === true), "personal export includes persisted audio telemetry");
@@ -153,7 +174,7 @@ try {
     })
   });
   const deletionBody = await deletion.json();
-  assert(deletion.ok, "active-language learning history can be deleted in QA");
+  assert(deletion.ok, `active-language learning history can be deleted in QA (status ${deletion.status}: ${JSON.stringify(deletionBody)})`);
   assert(deletionBody.preserved?.includes("other_language_profiles"), "history deletion preserves other languages");
 
   const emptyExport = await api(`/api/export`);

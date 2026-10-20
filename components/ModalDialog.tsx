@@ -25,8 +25,8 @@ export function ModalDialog({ busy = false, children, className, descriptionId, 
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeRef = useRef(onClose);
   const busyRef = useRef(busy);
-  closeRef.current = onClose;
-  busyRef.current = busy;
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useEffect(() => { busyRef.current = busy; }, [busy]);
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;

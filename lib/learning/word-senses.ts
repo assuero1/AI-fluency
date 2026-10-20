@@ -1,9 +1,15 @@
 import { getTeableClient, TeableRecord, TeableRequestError } from "@/lib/supabase/client";
+import { normalizeVocabularySpelling } from "@talkito/contracts";
 import { normalizeVocabularyToken } from "./vocabulary-selection";
 import type { WordFields, WordSenseFields } from "./conversations";
 
 export function canonicalSenseKey(userId: string, profileId: string, lemma: string, translation: string) {
   return JSON.stringify([userId, profileId, normalizeVocabularyToken(lemma), normalizeVocabularyToken(translation)]);
+}
+
+/** Exact surface entries must not collide with accent-folded legacy sense keys. */
+export function canonicalSurfaceSenseKey(userId: string, profileId: string, lemma: string, translation: string) {
+  return JSON.stringify(["surface-v1", userId, profileId, normalizeVocabularySpelling(lemma), normalizeVocabularySpelling(translation)]);
 }
 
 /**
@@ -40,6 +46,7 @@ export function synthesizeLegacySense(word: TeableRecord<WordFields>): WordSense
     word_id: word.id,
     ...(translation.trim() ? { sense_key: canonicalSenseKey(fields.user_id, fields.language_profile_id, fields.lemma, translation) } : {}),
     translation,
+    translation_locale: fields.translation_locale ?? 'pt-BR',
     part_of_speech: fields.part_of_speech,
     is_primary: true,
     sense_order: 1,
@@ -110,33 +117,20 @@ export function aggregateSenseReviewToWordFields(senses: TeableRecord<WordSenseF
   return result;
 }
 
-async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (cursor < items.length) {
-        const index = cursor;
-        cursor += 1;
-        results[index] = await fn(items[index]);
-      }
-    })
-  );
-  return results;
-}
-
-const SENSE_LOOKUP_CONCURRENCY = 8;
-
 export async function listSensesByWordIds(wordIds: string[]): Promise<Map<string, TeableRecord<WordSenseFields>[]>> {
   const byWord = new Map<string, TeableRecord<WordSenseFields>[]>();
   if (!wordIds.length) return byWord;
   const client = getTeableClient();
-  const groups = await mapWithConcurrency(wordIds, SENSE_LOOKUP_CONCURRENCY, async (wordId) =>
-    client.listRecordsWhere<WordSenseFields>("wordSenses", "word_id", wordId)
-  );
-  wordIds.forEach((wordId, index) => {
-    if (groups[index].length) byWord.set(wordId, groups[index]);
-  });
+  const uniqueIds = [...new Set(wordIds)];
+  const senses = uniqueIds.length === 1
+    ? await client.listRecordsWhere<WordSenseFields>("wordSenses", "word_id", uniqueIds[0])
+    : typeof client.listRecordsWhereIn === "function"
+      ? await client.listRecordsWhereIn<WordSenseFields>("wordSenses", "word_id", uniqueIds)
+      : (await Promise.all(uniqueIds.map((wordId) => client.listRecordsWhere<WordSenseFields>("wordSenses", "word_id", wordId)))).flat();
+  for (const sense of senses) {
+    const wordId = sense.fields.word_id;
+    if (wordId) byWord.set(wordId, [...(byWord.get(wordId) ?? []), sense]);
+  }
   return byWord;
 }
 
@@ -164,17 +158,22 @@ export async function nextSenseOrder(wordId: string): Promise<number> {
 }
 
 export async function createWordSense(fields: WordSenseFields): Promise<TeableRecord<WordSenseFields>> {
+  return (await createWordSenseWithOutcome(fields)).sense;
+}
+
+/** Preserve whether this request inserted the sense or recovered a concurrent winner. */
+export async function createWordSenseWithOutcome(fields: WordSenseFields): Promise<{ sense: TeableRecord<WordSenseFields>; created: boolean }> {
   const client = getTeableClient();
   try {
-    return await client.createRecord<WordSenseFields>("wordSenses", fields);
+    return { sense: await client.createRecord<WordSenseFields>("wordSenses", fields), created: true };
   } catch (error) {
     // Idempotent create, same pattern as persistSelectedVocabulary: a
     // uniqueness conflict on sense_key means a concurrent write won; re-read
     // and return the existing sense instead of failing.
     if (!(error instanceof TeableRequestError) || ![400, 409, 422].includes(error.status) || !fields.sense_key) throw error;
     const existing = await findSenseByKey(fields.sense_key, fields.user_id);
-    if (!existing) throw error;
-    return existing;
+    if (!existing || existing.fields.word_id !== fields.word_id || existing.fields.user_id !== fields.user_id) throw error;
+    return { sense: existing, created: false };
   }
 }
 

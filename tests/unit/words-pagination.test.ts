@@ -17,6 +17,13 @@ describe("paginateSlice", () => {
     expect(paginateSlice(items, 3).pageItems).toEqual([41, 42, 43, 44, 45]);
   });
 
+  it("navega 20/20/5 sem IDs duplicados ou perdidos", () => {
+    const pages = [1, 2, 3].map((page) => paginateSlice(items, page).pageItems);
+    expect(pages.map((page) => page.length)).toEqual([20, 20, 5]);
+    expect(new Set(pages.flat()).size).toBe(45);
+    expect(pages.flat()).toEqual(items);
+  });
+
   it("limita páginas abaixo de 1 e acima do total", () => {
     expect(paginateSlice(items, 0).page).toBe(1);
     expect(paginateSlice(items, 99).page).toBe(3);

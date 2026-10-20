@@ -1,4 +1,8 @@
 "use client";
+import { useNewWordsResponseTime } from "@/lib/client/use-new-words-response-time";
+import { isTargetLanguageCode } from "@talkito/contracts";
+import { useLearningFetch, useUiLanguage } from "./LanguageProvider";
+import { speechLocaleFor, type NativeLanguageCode } from "@talkito/contracts";
 
 import { applyAudioRate } from "@/lib/learning/audio-policy";
 import { AudioSpeedControl, useAudioRate } from "./AudioSpeedControl";
@@ -52,19 +56,13 @@ type ReadyNewWordsSession = Extract<ActiveNewWordsPractice, { preparing: false; 
 // de 2,5s ≈ 100s cobrem a geração típica de 15–40s com folga).
 const POLL_INTERVAL_MS = 2500;
 const MAX_POLL_ATTEMPTS = 40;
-const PREPARING_ERROR = "Não foi possível montar as frases agora. Tente novamente em instantes.";
+
 // Auto-avanço: o julgamento fica visível 4s antes da próxima frase abrir
 // sozinha (a barrinha animada acompanha a contagem).
 const AUTO_ADVANCE_MS = 4000;
 
 // Dicas rotativas da espera do preparo do deck (IA gera as frases em 15–40s).
-const PREPARING_TIPS = [
-  "Revisar pouco e sempre fixa mais que muito de uma vez.",
-  "Dizer a tradução em voz alta antes de digitar aumenta a retenção.",
-  "Errar faz parte: cada erro ajusta quando a palavra volta a aparecer.",
-  "Palavras usadas em conversa grudam mais que palavras de lista.",
-  "Cinco minutos por dia vencem uma hora por semana."
-];
+
 
 // Esperas da sessão ativa que ganham tela própria: "judge" = IA avaliando a
 // tradução (think), "save" = gravando tentativa/conclusão (save).
@@ -85,7 +83,10 @@ async function readJsonOrThrow(response: Response): Promise<unknown> {
 type NewWordsTrainerProps = { initialLanguageName?: string };
 
 export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: NewWordsTrainerProps) {
+  const fetch = useLearningFetch();
+  const { t, nativeLanguageCode: accountNativeLanguageCode } = useUiLanguage();
   const [size, setSize] = useState<number>(5);
+  const [nativeLanguageCode, setNativeLanguageCode] = useState<NativeLanguageCode>("pt-BR");
   const [sessionId, setSessionId] = useState("");
   const [completionId, setCompletionId] = useState("");
   const [sentences, setSentences] = useState<NewWordsSentence[]>([]);
@@ -108,7 +109,8 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
   const [usedSpeech, setUsedSpeech] = useState(false);
   const [languageCode, setLanguageCode] = useState("en");
   const [languageName, setLanguageName] = useState(initialLanguageName);
-  const [startedAt, setStartedAt] = useState(0);
+  const displayLanguageName = isTargetLanguageCode(languageCode) ? t(`language.${languageCode}`) : languageName;
+  const responseTime = useNewWordsResponseTime(current?.id ?? null, Boolean(current && !judgment && !busy && !revealPhase && !result));
   const [listening, setListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -163,6 +165,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
   );
 
   useEffect(() => {
+    let cancelled = false;
     cancelledRef.current = false; // StrictMode (dev) remonta o efeito: reabilita o polling
     const speechWindow = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
     setSpeechSupported(Boolean(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition));
@@ -170,6 +173,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       try {
         const response = await fetch("/api/practice/new-words", { cache: "no-store" });
         const data = await readJsonOrThrow(response) as { ok?: boolean; activeSession?: ActiveNewWordsPractice | null };
+        if (cancelled) return;
         const active = data.activeSession;
         // O modal é ofertado mesmo com nextSentenceId vazio: sessão com todas
         // as frases respondidas (último "Continuar" não dado, ou complete que
@@ -185,13 +189,14 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       } catch { /* overview é best-effort */ }
     })();
     return () => {
+      cancelled = true;
       cancelledRef.current = true;
       if (pollTimerRef.current) { clearTimeout(pollTimerRef.current); pollTimerRef.current = null; }
       recognitionRef.current?.abort(); recognitionRef.current = null;
       // O judge em background não é cancelável: só descarta a espera.
       inflightJudgeRef.current?.catch(() => undefined); inflightJudgeRef.current = null;
     };
-  }, []);
+  }, [fetch]);
 
   // Autoplay da frase corrente: um único <audio> destravado no gesto de iniciar.
   useEffect(() => {
@@ -246,7 +251,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
 
   async function pollForDeck(targetSessionId: string, attempt: number): Promise<void> {
     if (cancelledRef.current) return;
-    const giveUp = () => { setPreparing(false); setError(PREPARING_ERROR); };
+    const giveUp = () => { setPreparing(false); setError(t('wu.newWords.preparingError')); };
     const scheduleNext = () => {
       pollTimerRef.current = setTimeout(() => { pollTimerRef.current = null; void pollForDeck(targetSessionId, attempt + 1); }, POLL_INTERVAL_MS);
     };
@@ -256,7 +261,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       if (active && active.sessionId === targetSessionId) {
         if ("failed" in active && active.failed) {
           setPreparing(false);
-          setError(`Não foi possível montar as frases agora${active.failedReason ? ` (${active.failedReason})` : ""}. Tente novamente em instantes.`);
+          setError(t('wu.newWords.preparingError'));
           return;
         }
         // Pronto: segue exatamente como o fluxo antigo (o burst de prefetch
@@ -275,7 +280,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
 
   function applyDeck(active: ReadyNewWordsSession) {
     const next = active.sentences.find((sentence) => sentence.id === active.nextSentenceId) ?? active.sentences[0];
-    setSessionId(active.sessionId); setCompletionId(crypto.randomUUID());
+    setNativeLanguageCode(active.nativeLanguageCode ?? "pt-BR"); setSessionId(active.sessionId); setCompletionId(crypto.randomUUID());
     setSentences(active.sentences); setWords(active.words ?? []);
     setAnsweredIds(new Set(active.answeredSentenceIds));
     setLanguageCode(active.languageCode ?? "en"); setLanguageName(active.languageName ?? "idioma estudado");
@@ -312,11 +317,11 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
             return;
           }
         }
-        throw new Error(data.error ?? "Não foi possível montar a sessão.");
+        throw new Error(data.error ?? t('wu.newWords.startedFailed'));
       }
-      if (!data.ok || !data.sessionId || data.status !== "preparing") throw new Error(data.error ?? "Não foi possível montar a sessão.");
+      if (!data.ok || !data.sessionId || data.status !== "preparing") throw new Error(data.error ?? t('wu.newWords.startedFailed'));
       enterPreparation(data.sessionId);
-    } catch (startError) { setError(startError instanceof Error ? startError.message : "Não foi possível montar a sessão."); }
+    } catch (startError) { setError(startError instanceof Error ? startError.message : t('wu.newWords.startedFailed')); }
     finally { setBusy(false); }
   }
 
@@ -328,13 +333,13 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     unlockAudioForPlayback(audio);
     try {
       const response = await fetch("/api/practice/new-words", { cache: "no-store" });
-      const data = await readJsonOrThrow(response) as { ok?: boolean; activeSession?: { sessionId: string; sentences: NewWordsSentence[]; words: NewWordPreview[]; answeredSentenceIds: string[]; nextSentenceId: string; languageCode: string; languageName: string } | null };
+      const data = await readJsonOrThrow(response) as { ok?: boolean; activeSession?: { nativeLanguageCode?: NativeLanguageCode; sessionId: string; sentences: NewWordsSentence[]; words: NewWordPreview[]; answeredSentenceIds: string[]; nextSentenceId: string; languageCode: string; languageName: string } | null };
       const active = data.activeSession;
-      if (!response.ok || !data.ok || !active) throw new Error("Não foi possível retomar a sessão.");
+      if (!response.ok || !data.ok || !active) throw new Error(t('wu.newWords.resumeFailed'));
       setLanguageCode(active.languageCode ?? "en"); setLanguageName(active.languageName ?? "idioma estudado");
       const next = active.sentences.find((sentence) => sentence.id === active.nextSentenceId);
       if (next) {
-        setSessionId(active.sessionId); setCompletionId(crypto.randomUUID());
+        setNativeLanguageCode(active.nativeLanguageCode ?? "pt-BR"); setSessionId(active.sessionId); setCompletionId(crypto.randomUUID());
         setSentences(active.sentences); setWords(active.words ?? []);
         setAnsweredIds(new Set(active.answeredSentenceIds));
         setCurrent(next);
@@ -346,10 +351,10 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       // erro fica inline e o modal continua com Continuar/Abandonar.
       const completeResponse = await fetch("/api/practice/new-words/complete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: active.sessionId, clientCompletionId: crypto.randomUUID() }) });
       const completeData = await readJsonOrThrow(completeResponse) as { ok?: boolean; error?: string } & Partial<NewWordsSessionResult>;
-      if (!completeResponse.ok || !completeData.ok || typeof completeData.score !== "number") throw new Error(completeData.error ?? "Não foi possível concluir a sessão.");
+      if (!completeResponse.ok || !completeData.ok || typeof completeData.score !== "number") throw new Error(completeData.error ?? t('wu.newWords.completeFailed'));
       prefetchRef.current?.dispose();
       setResult(completeData as NewWordsSessionResult); setCurrent(null); setResumable(null);
-    } catch (resumeError) { setError(resumeError instanceof Error ? resumeError.message : "Não foi possível retomar."); }
+    } catch (resumeError) { setError(resumeError instanceof Error ? resumeError.message : t('wu.newWords.resumeFailed')); }
     finally { setBusy(false); }
   }
 
@@ -363,7 +368,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     const clientAttemptId = crypto.randomUUID();
     const judgeBody = JSON.stringify({
       sessionId, clientAttemptId, sentenceId: current.id, userTranslation: translation,
-      responseTimeMs: Math.max(0, Date.now() - startedAt), usedSpeech, audioReplayCount, audioFailed
+      responseTimeMs: responseTime(), usedSpeech, audioReplayCount, audioFailed
     });
     // Match exato detectado no cliente (mesma regra do servidor): reveal
     // imediato, sem esperar o servidor. O POST do judge segue em background —
@@ -378,7 +383,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       const backgroundJudge = fetch("/api/practice/new-words/judge", { method: "POST", headers: { "Content-Type": "application/json" }, body: judgeBody })
         .then(async (response) => {
           const data = await readJsonOrThrow(response) as { ok?: boolean; error?: string; attempt?: { judgment: JudgedTranslation; senseCreated: boolean } };
-          if (!response.ok || !data.ok || !data.attempt) throw new Error(data.error ?? "Não foi possível avaliar a tradução.");
+          if (!response.ok || !data.ok || !data.attempt) throw new Error(data.error ?? t('wu.newWords.judgeFailed'));
           return data;
         });
       inflightJudgeRef.current = backgroundJudge;
@@ -393,7 +398,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
         inflightJudgeRef.current = null;
         cancelAutoAdvance();
         setJudgment(null);
-        setError(judgeError instanceof Error ? judgeError.message : "Não foi possível avaliar a tradução.");
+        setError(judgeError instanceof Error ? judgeError.message : t('wu.newWords.judgeFailed'));
       });
       return;
     }
@@ -402,7 +407,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     try {
       const response = await fetch("/api/practice/new-words/judge", { method: "POST", headers: { "Content-Type": "application/json" }, body: judgeBody });
       const data = await readJsonOrThrow(response) as { ok?: boolean; error?: string; attempt?: { judgment: JudgedTranslation; senseCreated: boolean } };
-      if (!response.ok || !data.ok || !data.attempt) throw new Error(data.error ?? "Não foi possível avaliar a tradução.");
+      if (!response.ok || !data.ok || !data.attempt) throw new Error(data.error ?? t('wu.newWords.judgeFailed'));
       setJudgment(data.attempt.judgment); setSenseCreated(Boolean(data.attempt.senseCreated));
       const verdict = data.attempt.judgment.verdict;
       if (verdict === "correct" || verdict === "acceptable") { playSound("correct"); vibrate("success"); }
@@ -413,7 +418,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       // O julgamento fica visível 4s (a barrinha dá o feedback visual do tempo)
       // e a próxima frase abre sozinha; tocar na barrinha adianta.
       scheduleAutoAdvance();
-    } catch (submitError) { setError(submitError instanceof Error ? submitError.message : "Não foi possível avaliar a tradução."); }
+    } catch (submitError) { setError(submitError instanceof Error ? submitError.message : t('wu.newWords.judgeFailed')); }
     finally { setBusy(false); setWait("none"); }
   }
 
@@ -426,7 +431,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       try { await inflightJudgeRef.current; }
       catch (judgeError) {
         inflightJudgeRef.current = null;
-        setError(judgeError instanceof Error ? judgeError.message : "Não foi possível avaliar a tradução.");
+        setError(judgeError instanceof Error ? judgeError.message : t('wu.newWords.judgeFailed'));
         return;
       }
       inflightJudgeRef.current = null;
@@ -444,13 +449,13 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     try {
       const response = await fetch("/api/practice/new-words/complete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, clientCompletionId: completionId }) });
       const data = await readJsonOrThrow(response) as { ok?: boolean; error?: string } & Partial<NewWordsSessionResult>;
-      if (!response.ok || !data.ok || typeof data.score !== "number") throw new Error(data.error ?? "Não foi possível concluir a sessão.");
+      if (!response.ok || !data.ok || typeof data.score !== "number") throw new Error(data.error ?? t('wu.newWords.completeFailed'));
       if (Array.isArray(data.achievementsUnlocked) && data.achievementsUnlocked.length) {
         sessionStorage.setItem("ai-fluency:unlocked-achievements", JSON.stringify(data.achievementsUnlocked));
       }
       prefetchRef.current?.dispose();
       setResult(data as NewWordsSessionResult); setCurrent(null); setResumable(null);
-    } catch (finishError) { setError(finishError instanceof Error ? finishError.message : "Não foi possível concluir a sessão."); }
+    } catch (finishError) { setError(finishError instanceof Error ? finishError.message : t('wu.newWords.completeFailed')); }
     finally { setBusy(false); setWait("none"); }
   }
 
@@ -465,20 +470,20 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/practice/new-words/abandon", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) });
-      if (!response.ok) throw new Error("Não foi possível abandonar a sessão.");
+      if (!response.ok) throw new Error(t('wu.newWords.abandonFailed'));
       // O judge em background (reveal otimista) deixou de ser esperado: a sessão
       // foi abandonada — apenas evita rejeição não tratada (o fetch não é cancelável).
       inflightJudgeRef.current?.catch(() => undefined); inflightJudgeRef.current = null;
       prefetchRef.current?.dispose();
       setSessionId(""); setSentences([]); setCurrent(null); setJudgment(null); setResumable(null); setRevealPhase(false); setRevealedWordIds(new Set()); resetAttempt();
-    } catch (abandonError) { setError(abandonError instanceof Error ? abandonError.message : "Não foi possível abandonar."); }
+    } catch (abandonError) { setError(abandonError instanceof Error ? abandonError.message : t('wu.newWords.abandonFailed')); }
     finally { setBusy(false); }
   }
 
   function resetAttempt() {
     cancelAutoAdvance();
     setInput(""); setJudgment(null); setSenseCreated(false); setAudioFailed(false); setUsedSpeech(false); setAudioReplayCount(0);
-    setError(""); setStartedAt(Date.now());
+    setError("");
     setTimeout(() => inputRef.current?.focus(), 0);
   }
 
@@ -489,32 +494,30 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     if (!Constructor) return;
     const recognition = new Constructor();
     recognitionRef.current = recognition;
-    recognition.lang = "pt-BR"; recognition.interimResults = true; recognition.continuous = false;
+    recognition.lang = speechLocaleFor(nativeLanguageCode); recognition.interimResults = true; recognition.continuous = false;
     recognition.onresult = (event) => {
       let transcript = "";
       for (let i = 0; i < event.results.length; i += 1) transcript += event.results[i][0]?.transcript ?? "";
       setInput(transcript.trim()); setUsedSpeech(true);
     };
     recognition.onend = () => { setListening(false); recognitionRef.current = null; inputRef.current?.focus(); };
-    recognition.onerror = () => { setListening(false); setError("Não foi possível transcrever. Digite sua tradução."); };
+    recognition.onerror = () => { setListening(false); setError(t('wu.newWords.dictationFailed')); };
     setError(""); setListening(true); recognition.start();
   }
 
   if (result) return shell(<div className="flashcard-screen">
     <audio ref={audioRef} className="sr-only" preload="auto" />
-    <BackButton href="/palavras" label="Voltar às palavras" />
+    <BackButton href="/palavras" label={t('wu.words.back')} />
     <section className="flashcard-result">
-      <SessionCelebration eyebrow={`${result.wordCount} palavra${result.wordCount === 1 ? "" : "s"} adotada${result.wordCount === 1 ? "" : "s"}!`} score={result.score} />
-      <p className="subtitle">
-        Energia máxima (
-        <TalkitoIcon name="lightning" size={14} className="inline-block" /> 100%)! Suas novas palavras estão vivas no seu vocabulário.
-      </p>
+      <SessionCelebration eyebrow={t('wu.newWords.adopted', { count: result.wordCount })} score={result.score} />
+      <p className="subtitle"><TalkitoIcon name="lightning" size={14} className="inline-block" /> {t('wu.newWords.adoptionEnergy')}</p>
+      {nativeLanguageCode !== accountNativeLanguageCode ? <p className="row-meta" role="status">{t('practice.originalLanguage', { language: t(`language.${nativeLanguageCode}`) })}</p> : null}
       <div className="flashcard-result-grid">
-        <div><strong>{result.wordCount}</strong><span>palavras novas</span></div>
-        <div><strong>{result.correctSentences}/{result.sentenceCount}</strong><span>frases certas</span></div>
-        <div><strong>{result.newSensesAdded}</strong><span>novos significados</span></div>
+        <div><strong>{result.wordCount}</strong><span>{t('wu.newWords.newWords')}</span></div>
+        <div><strong>{result.correctSentences}/{result.sentenceCount}</strong><span>{t('wu.newWords.correctSentences')}</span></div>
+        <div><strong>{result.newSensesAdded}</strong><span>{t('wu.newWords.newMeanings')}</span></div>
       </div>
-      <section className="flashcard-result-details" aria-label="Palavras aprendidas">
+      <section className="flashcard-result-details" aria-label={t('wu.newWords.learned')}>
         {result.words.map((word) => {
           const rarity = classifyWordRarity(word);
           return (
@@ -523,28 +526,28 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
                 <div className="word-adoption-header">
                   <span className={rarity.badgeClass}>
                     <TalkitoIcon name={RARITY_ICON_MAP[rarity.rarity]} size={14} className="inline-block mr-1" />
-                    {rarity.label}
+                    {t(({ essential: 'wu.misc.rarityEssential', native_expression: 'wu.misc.rarityNative', power_word: 'wu.misc.rarityPower' } as const)[rarity.rarity])}
                   </span>
                   <strong>{word.lemma}</strong>
                 </div>
                 <span className="row-meta">{word.translation}</span>
               </div>
-              <span className="word-adoption-energy" title="Energia máxima! Revise nas próximas 24h para manter.">
+              <span className="word-adoption-energy" title={t('wu.newWords.energyHint')}>
                 <TalkitoIcon name="lightning" size={14} className="inline-block mr-1" /> 100%
               </span>
             </div>
           );
         })}
       </section>
-      <button className="green-button full-button" onClick={() => { setResult(null); setSentences([]); setWords([]); setAnsweredIds(new Set()); setRevealPhase(false); setRevealedWordIds(new Set()); }} type="button"><TalkitoIcon name="sparkles" size={18} /> Aprender mais palavras</button>
-      <StartFlashcardsWithWords label="Revisar em cards" wordIds={result.words.map((word) => word.wordId)} />
+      <button className="green-button full-button" onClick={() => { setResult(null); setSentences([]); setWords([]); setAnsweredIds(new Set()); setRevealPhase(false); setRevealedWordIds(new Set()); }} type="button"><TalkitoIcon name="sparkles" size={18} /> {t('wu.newWords.learnMore')}</button>
+      <StartFlashcardsWithWords label={t('wu.newWords.reviewCards')} wordIds={result.words.map((word) => word.wordId)} />
       <Link
         href={`/chat?huntWordIds=${result.words.map((w) => w.wordId).join(",")}`}
         className="outline-button full-button"
       >
-        <TalkitoIcon name="listening-bubble" size={18} /> Testar {result.wordCount} palavras em uma conversa
+        <TalkitoIcon name="listening-bubble" size={18} /> {t('wu.newWords.testInChat', { count: result.wordCount })}
       </Link>
-      <Link className="outline-button full-button" href="/palavras">Voltar às palavras</Link>
+      <Link className="outline-button full-button" href="/palavras">{t('wu.words.back')}</Link>
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </section>
   </div>, false);
@@ -556,10 +559,8 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
         <audio ref={audioRef} className="sr-only" preload="auto" />
         <AudioSpeedControl />
         <div className="top-row">
-          <BackButton label="Sair" onClick={() => setExitOpen(true)} />
-          <Pill>
-            {revealedWordIds.size}/{words.length} cartas reveladas
-          </Pill>
+          <BackButton label={t('review.exit')} onClick={() => setExitOpen(true)} />
+          <Pill>{revealedWordIds.size === 0 ? t('wu.newWords.noneRevealed') : t('wu.newWords.revealed', { count: revealedWordIds.size })}/{words.length}</Pill>
         </div>
         <div className="progress-line">
           <span
@@ -570,8 +571,8 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
         <section className="unboxing-phase">
           <ScreenHeader
             centered
-            subtitle={`${words.length} palavra${words.length === 1 ? "" : "s"} para descobrir`}
-            title="Novas palavras!"
+            subtitle={t('wu.newWords.discover', { count: words.length })}
+            title={t('wu.newWords.newTitle')}
           />
           <div className="unboxing-grid">
             {words.map((word, i) => (
@@ -598,11 +599,11 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
               }}
               type="button"
             >
-              Começar a praticar!
+              {t('wu.newWords.startPractice')}
             </button>
           ) : (
             <p className="row-meta text-center">
-              Revele todas as cartas para iniciar o treino
+              {t('wu.newWords.revealAll')}
             </p>
           )}
         </section>
@@ -617,12 +618,13 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       <audio ref={audioRef} className="sr-only" preload="auto" />
       <AudioSpeedControl />
       <div className="top-row">
-        <BackButton label="Sair" onClick={() => setExitOpen(true)} />
-        <Pill>{answeredIds.size}/{sentences.length} frases{wordIndex >= 0 ? ` · palavra ${wordIndex + 1}/${words.length}` : ""}</Pill>
+        <BackButton label={t('review.exit')} onClick={() => setExitOpen(true)} />
+        <Pill>{t('practice.sentencesProgress', { done: String(answeredIds.size), total: String(sentences.length) })}{wordIndex >= 0 ? ` · ${t('practice.wordProgress', { index: String(wordIndex + 1), total: String(words.length) })}` : ''}</Pill>
       </div>
+      {nativeLanguageCode !== accountNativeLanguageCode ? <p className="row-meta" role="status">{t('practice.originalLanguage', { language: t(`language.${nativeLanguageCode}`) })}</p> : null}
       <div className="progress-line"><span className="progress-fill" style={{ transform: `scaleX(${answeredIds.size / Math.max(1, sentences.length)})` }} /></div>
-      <section className="active-recall-card" aria-label="Frase para traduzir">
-        <span>Traduza para o português</span>
+      <section className="active-recall-card" aria-label={t('practice.sentenceLabel')}>
+        <span>{t('practice.translate', { language: t(`language.${nativeLanguageCode}`) })}</span>
         <strong>
           {(() => {
             const word = words.find((candidate) => candidate.wordId === current.targetWordId);
@@ -637,38 +639,43 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
             return word ? `${word.lemma} · ${word.translation}` : "";
           })()}
         </p>
-        {!audioFailed ? <span onClickCapture={cancelAutoAdvance}><VoiceButton compact languageCode={languageCode} label="Ouvir novamente" text={current.audioText} onPlayback={() => { audioRef.current?.pause(); cancelAutoAdvance(); setAudioReplayCount((count) => count + 1); }} onPlaybackEnd={scheduleAutoAdvance} onAudioFailure={() => { setAudioFailed(true); scheduleAutoAdvance(); }} /></span> : <p className="flashcard-audio-fallback" role="status">Áudio indisponível. Continue pelo texto.</p>}
+        {!audioFailed ? <span onClickCapture={cancelAutoAdvance}><VoiceButton compact languageCode={languageCode} label={t('practice.listenAgain')} text={current.audioText} onPlayback={() => { audioRef.current?.pause(); cancelAutoAdvance(); setAudioReplayCount((count) => count + 1); }} onPlaybackEnd={scheduleAutoAdvance} onAudioFailure={() => { setAudioFailed(true); scheduleAutoAdvance(); }} /></span> : <p className="flashcard-audio-fallback" role="status">{t('wu.newWords.audioUnavailable')}</p>}
       </section>
+      {current.supportWords?.length ? <section className="active-recall-card" aria-label={t('wu.newWords.supportHelp')}>
+        <p className="eyebrow">{t('practice.support')}</p>
+        <p className="row-meta">{t('practice.supportDescription')}</p>
+        {current.supportWords.map((hint) => <p className="row-meta" key={hint.text}>{hint.text} · {hint.translation}</p>)}
+      </section> : null}
       {!judgment ? <form className="flashcard-attempt" onSubmit={submitTranslation}>
-        <label htmlFor="new-words-translation">Sua tradução em português</label>
+        <label htmlFor="new-words-translation">{t('practice.yourTranslation', { language: t(`language.${nativeLanguageCode}`) })}</label>
         <div className="flashcard-input-row">
-          <input autoComplete="off" id="new-words-translation" maxLength={300} onChange={(event) => setInput(event.target.value)} placeholder="Digite sua tradução" ref={inputRef} value={input} />
-          <button aria-label={listening ? "Parar transcrição" : "Falar tradução"} className={listening ? "voice-icon-button listening" : "voice-icon-button"} disabled={!speechSupported} onClick={toggleSpeech} type="button">{listening ? <MicOff aria-hidden="true" size={20} /> : <Mic aria-hidden="true" size={20} />}</button>
+          <input autoComplete="off" id="new-words-translation" maxLength={300} onChange={(event) => setInput(event.target.value)} placeholder={t('wu.newWords.typeTranslation')} ref={inputRef} value={input} />
+          <button aria-label={listening ? t('review.stopDictation') : t('wu.newWords.speakTranslation')} className={listening ? "voice-icon-button listening" : "voice-icon-button"} disabled={!speechSupported} onClick={toggleSpeech} type="button">{listening ? <MicOff aria-hidden="true" size={20} /> : <Mic aria-hidden="true" size={20} />}</button>
         </div>
         <div className="flashcard-attempt-actions">
           <button className="green-button" disabled={!input.trim() || busy} type="submit">
-            {wait === "judge" ? <SpiralSpinner label="Avaliando tradução..." size={20} /> : null}
-            {wait === "judge" ? "Avaliando..." : "Traduzir"}
+            {wait === "judge" ? <SpiralSpinner label={t('wu.newWords.evaluatingTranslation')} size={20} /> : null}
+            {wait === 'judge' ? t('practice.evaluating') : t('practice.submitTranslation')}
           </button>
         </div>
       </form> : <section className="flashcard-reveal" aria-live="polite">
-        <div><span>Tradução esperada</span><strong>{judgment.correctedTranslation}</strong></div>
-        <div><span>Sua tradução</span><strong>{input}</strong></div>
-        <p className={`answer-match ${judgment.verdict === "correct" ? "exact" : judgment.verdict === "acceptable" ? "acceptable" : judgment.verdict}`}>{verdictLabel(judgment.verdict)}</p>
-        {judgment.newSenseTranslation ? <p className="speech-status">{senseCreated ? `Registrado: “${judgment.newSenseTranslation}” entrou como novo significado desta palavra.` : "Esse significado já estava registrado."}</p> : null}
-        <button aria-label="Avançar para a próxima frase" className="auto-advance" onClick={advanceNow} type="button">
+        <div><span>{t('practice.expectedTranslation')}</span><strong>{judgment.correctedTranslation}</strong></div>
+        <div><span>{t('practice.yourTranslationLabel')}</span><strong>{input}</strong></div>
+        <p className={`answer-match ${judgment.verdict === "correct" ? "exact" : judgment.verdict === "acceptable" ? "acceptable" : judgment.verdict}`}>{t(({ correct: 'practice.correct', acceptable: 'practice.acceptable', minor_error: 'practice.minorError', incorrect: 'practice.incorrect' } as const)[judgment.verdict])}</p>
+        {judgment.newSenseTranslation ? <p className="speech-status">{senseCreated ? t('practice.senseAdded', { meaning: judgment.newSenseTranslation }) : t('practice.senseExisting')}</p> : null}
+        <button aria-label={t('practice.nextSentence')} className="auto-advance" onClick={advanceNow} type="button">
           <span className="auto-advance-bar" />
         </button>
       </section>}
-      {wait === "save" ? <LoadingScene variant="overlay" moment="save" palette="palavras" title="Concluindo sua sessão..." /> : null}
+      {wait === "save" ? <LoadingScene variant="overlay" moment="save" palette="palavras" title={t('wu.newWords.savingSession')} /> : null}
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       {exitOpen ? (
         <ModalDialog busy={busy} onClose={() => setExitOpen(false)} titleId="leave-new-words-title">
-          <h2 className="section-title" id="leave-new-words-title">Sair da sessão?</h2>
-          <p className="row-meta">As frases já traduzidas continuam valendo. Se sair agora, as frases pendentes não entram na revisão de hoje.</p>
+          <h2 className="section-title" id="leave-new-words-title">{t('practice.exitQuestion')}</h2>
+          <p className="row-meta">{t('practice.exitDescription')}</p>
           <div className="modal-actions">
-            <button className="outline-button" data-autofocus disabled={busy} onClick={() => setExitOpen(false)} type="button">Continuar traduzindo</button>
-            <button className="danger-button" disabled={busy} onClick={() => { setExitOpen(false); void abandonSession(); }} type="button">Sair e abandonar</button>
+            <button className="outline-button" data-autofocus disabled={busy} onClick={() => setExitOpen(false)} type="button">{t('practice.keepTranslating')}</button>
+            <button className="danger-button" disabled={busy} onClick={() => { setExitOpen(false); void abandonSession(); }} type="button">{t('practice.abandon')}</button>
           </div>
         </ModalDialog>
       ) : null}
@@ -679,36 +686,36 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     {/* O MESMO elemento <audio> precisa existir em todas as telas: é ele que é
         destravado no gesto de "Começar" e reusado pelo autoplay de cada frase. */}
     <audio ref={audioRef} className="sr-only" preload="auto" />
-    {preparing ? <LoadingScene moment="enter" palette="palavras" title="Preparando suas frases..." note={`A IA está escolhendo palavras do seu nível e montando frases em ${languageName}. Costuma levar até 1 minuto.`} tips={PREPARING_TIPS} /> : <>
-    <BackButton href="/palavras" label="Voltar às palavras" />
+    {preparing ? <LoadingScene moment="enter" palette="palavras" title={t('wu.newWords.preparingSentences')} note={t('wu.newWords.preparingNote', { language: displayLanguageName })} tips={[t('wu.newWords.tip1'), t('wu.newWords.tip2'), t('wu.newWords.tip3'), t('wu.newWords.tip4'), t('wu.newWords.tip5')]} /> : <>
+    <BackButton href="/palavras" label={t('wu.words.back')} />
     <section className="flashcard-intro">
       <div className="flashcard-brand"><TalkitoIcon name="sparkles" size={32} /></div>
-      <div><div className="eyebrow">Vocabulário novo</div><h1 className="title">Palavras novas</h1><p className="subtitle">A IA monta frases com o seu nível e corrige suas traduções na hora.</p></div>
+      <div><div className="eyebrow">{t('wu.newWords.eyebrow')}</div><h1 className="title">{t('wu.newWords.title')}</h1><p className="subtitle">{t('wu.newWords.subtitle')}</p></div>
     </section>
     {resumable ? (
       <ModalDialog busy={busy} onClose={() => void resume()} titleId="resume-new-words">
-        <h2 className="section-title" id="resume-new-words">Sessão em andamento</h2>
-        <p className="row-meta">{resumable.answeredCount >= resumable.sentenceCount ? "Todas as frases já foram traduzidas. Toque em continuar para ver o resultado." : `Você já traduziu ${resumable.answeredCount} ${resumable.answeredCount === 1 ? "frase" : "frases"} desta sessão.`}</p>
+        <h2 className="section-title" id="resume-new-words">{t('wu.newWords.inProgress')}</h2>
+        <p className="row-meta">{resumable.answeredCount >= resumable.sentenceCount ? t('wu.newWords.allTranslated') : t('wu.newWords.translated', { count: resumable.answeredCount })}</p>
         <div className="flashcard-resume-actions">
-          <button className="green-button" data-autofocus disabled={busy} onClick={() => void resume()} type="button">Continuar sessão</button>
-          <button className="danger-button" disabled={busy} onClick={() => { setResumable(null); void abandonResumable(resumable.sessionId); }} type="button">Abandonar</button>
+          <button className="green-button" data-autofocus disabled={busy} onClick={() => void resume()} type="button">{t('wu.newWords.continueSession')}</button>
+          <button className="danger-button" disabled={busy} onClick={() => { setResumable(null); void abandonResumable(resumable.sessionId); }} type="button">{t('review.abandonShort')}</button>
         </div>
         {error ? <p className="inline-error" role="alert">{error}</p> : null}
       </ModalDialog>
     ) : null}
     <section className="section">
-      <h2 className="section-title">Quantas palavras quer aprender?</h2>
+      <h2 className="section-title">{t('wu.newWords.howMany')}</h2>
       <div className="flashcard-choice-grid">
         {newWordsSessionSizes.map((option) => (
           <button key={option} className={size === option ? "choice-card active" : "choice-card"} disabled={busy || preparing} onClick={() => setSize(option)} type="button">
-            <div><strong>{option}</strong><span>palavras · {option * SENTENCES_PER_WORD} frases</span></div>
+            <div><strong>{option}</strong><span>{t('wu.newWords.sizeOption', { count: option, sentences: String(option * SENTENCES_PER_WORD) })}</span></div>
           </button>
         ))}
       </div>
       <button className="green-button full-button" disabled={busy || preparing} onClick={() => void start()} type="button">
-        {busy || preparing ? "Preparando suas frases..." : <><TalkitoIcon name="sparkles" size={20} /> Começar com {size} palavra{size === 1 ? "" : "s"}</>}
+        {busy || preparing ? t('wu.newWords.preparingSentences') : <><TalkitoIcon name="sparkles" size={20} /> {t('wu.newWords.startCount', { count: size })}</>}
       </button>
-      <p className="row-meta">Cada palavra vem em {SENTENCES_PER_WORD} frases curtas. Ouça, traduza e a IA corrige na hora.</p>
+      <p className="row-meta">{t('wu.newWords.startHint', { count: SENTENCES_PER_WORD })}</p>
     </section>
     </>}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
@@ -720,11 +727,4 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
       await fetch("/api/practice/new-words/abandon", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: targetSessionId }) });
     } finally { setBusy(false); }
   }
-}
-
-function verdictLabel(verdict: JudgedTranslation["verdict"]) {
-  if (verdict === "correct") return "Tradução correta!";
-  if (verdict === "acceptable") return "Correta — com uma nuance diferente";
-  if (verdict === "minor_error") return "Quase isso";
-  return "Não é essa";
 }

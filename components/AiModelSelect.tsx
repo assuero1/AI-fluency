@@ -8,11 +8,13 @@ type SaveState = "idle" | "saving" | "success" | "error";
 export function AiModelSelect({
   currentModel,
   modelSource,
-  aiConfigured
+  aiConfigured,
+  disabled = false
 }: {
   currentModel: string | null;
   modelSource: "teable" | "env";
   aiConfigured: boolean;
+  disabled?: boolean;
 }) {
   const [loadState, setLoadState] = useState<LoadState>(aiConfigured ? "loading" : "error");
   const [models, setModels] = useState<string[]>(currentModel ? [currentModel] : []);
@@ -23,7 +25,7 @@ export function AiModelSelect({
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    if (!aiConfigured) return;
+    if (!aiConfigured || disabled) return;
     let cancelled = false;
 
     fetch("/api/settings/ai/models", { cache: "no-store" })
@@ -46,9 +48,10 @@ export function AiModelSelect({
     return () => {
       cancelled = true;
     };
-  }, [aiConfigured, currentModel]);
+  }, [aiConfigured, currentModel, disabled]);
 
   async function save() {
+    if (disabled) return;
     setSaveState("saving");
     setMessage("");
 
@@ -77,6 +80,10 @@ export function AiModelSelect({
 
   if (!aiConfigured) {
     return <div className="row-meta">Configure a IA no servidor primeiro.</div>;
+  }
+
+  if (disabled) {
+    return <div className="row-meta">O modelo de IA é definido pelas variáveis do servidor.</div>;
   }
 
   return (

@@ -134,7 +134,7 @@ export function formatTutorContext(context: TutorContext) {
     context.recurringErrors.length
       ? `Erros recorrentes: ${context.recurringErrors.map((item) => `${item.type} (${item.example})`).join("; ")}.`
       : "",
-    context.recentTopics.length ? `Temas recentes: ${context.recentTopics.join(", ")}.` : "",
+    context.recentTopics.length ? `Temas cadastrados ou sugeridos (não comprovam conversas anteriores): ${context.recentTopics.join(", ")}.` : "",
     context.calendarFocus ? `Foco indicado pelo calendário: ${context.calendarFocus}.` : ""
   ].filter(Boolean).join("\n");
 }

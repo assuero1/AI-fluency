@@ -1,4 +1,5 @@
-export const newWordsSessionSizes = [3, 5, 8] as const;
+import type { SessionLanguageMetadata } from '@talkito/contracts';
+export const newWordsSessionSizes = [1, 3, 5, 8] as const;
 export type NewWordsSessionSize = (typeof newWordsSessionSizes)[number];
 
 /** Frases por palavra nova (spec 2026-09-01: mais de 5). */
@@ -11,7 +12,7 @@ export type TranslationVerdict = "correct" | "acceptable" | "minor_error" | "inc
 
 export type JudgedTranslation = {
   verdict: TranslationVerdict;
-  /** Feedback do professor, em pt-BR (1–3 frases). */
+  /** Feedback do professor, na língua nativa do snapshot (1–3 frases). */
   feedback: string;
   /** Tradução de referência (pode ser a do banco ou a correção da IA). */
   correctedTranslation: string;
@@ -20,6 +21,10 @@ export type JudgedTranslation = {
 };
 
 export type NewWordPreview = {
+  kind?: "new_word" | "new_sense";
+  explanation?: string;
+  knownMeaning?: string;
+  knownMeaningLocale?: import("@talkito/contracts").NativeLanguageCode;
   wordId: string;
   senseId: string;
   lemma: string;
@@ -34,9 +39,11 @@ export type NewWordsSentence = {
   targetSenseId: string;
   /** Frase no idioma alvo (o que o usuário vê e ouve). */
   sentence: string;
-  /** Tradução de referência em pt-BR. */
+  /** Tradução de referência na língua nativa do snapshot. */
   translation: string;
   audioText: string;
+  /** Traduções contextuais dos elementos de apoio ainda fora do vocabulário. */
+  supportWords?: Array<{ text: string; translation: string }>;
   position: number;
 };
 
@@ -61,13 +68,14 @@ export type NewWordsSessionResult = {
 };
 
 /** Sessão em preparação: o deck ainda está sendo gerado; o app faz polling do GET. */
-export type PreparingNewWordsSession = { preparing: true; sessionId: string; requestedWordCount: number };
+export type PreparingNewWordsSession = SessionLanguageMetadata & { preparing: true; sessionId: string; requestedWordCount: number;
+  generationStage?: "queued" | "generating" | "persisting" };
 
 /** Falha recente na geração (últimos 10 minutos): a UI mostra erro acionável. */
-export type FailedNewWordsSession = { preparing: false; failed: true; sessionId: string; failedReason?: string };
+export type FailedNewWordsSession = SessionLanguageMetadata & { preparing: false; failed: true; sessionId: string; failedReason?: string };
 
 /** Sessão ativa pronta para jogar (mesmo payload de antes, com preparing: false). */
-export type ReadyNewWordsSession = {
+export type ReadyNewWordsSession = SessionLanguageMetadata & {
   preparing: false;
   failed?: false;
   sessionId: string;
@@ -85,6 +93,20 @@ export type ActiveNewWordsPractice = PreparingNewWordsSession | FailedNewWordsSe
 
 export function normalizeNewWordsSessionSize(value: unknown): NewWordsSessionSize {
   return (newWordsSessionSizes as readonly unknown[]).includes(value) ? (value as NewWordsSessionSize) : 3;
+}
+
+/** Cards anteriores não possuem dicas; usa o campo explanation já existente. */
+export function parseNewWordsSupport(value: string | undefined): NonNullable<NewWordsSentence["supportWords"]> {
+  try {
+    const parsed = JSON.parse(value || "{}");
+    if (!Array.isArray(parsed.supportWords)) return [];
+    return parsed.supportWords.filter((item: unknown): item is { text: string; translation: string } => {
+      if (!item || typeof item !== "object") return false;
+      const hint = item as Record<string, unknown>;
+      return typeof hint.text === "string" && hint.text.length > 0 && hint.text.length <= 80
+        && typeof hint.translation === "string" && hint.translation.length > 0 && hint.translation.length <= 160;
+    }).slice(0, NEW_WORDS_SENTENCE_MAX_WORDS);
+  } catch { return []; }
 }
 
 /** Separa a frase na ocorrência inteira da palavra-alvo (case-insensitive) para destaque na UI. */

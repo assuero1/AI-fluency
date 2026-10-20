@@ -1,0 +1,26 @@
+appId: com.talkito.mobile.development
+env:
+  QA_USER_EMAIL: ${QA_USER_EMAIL}
+  QA_USER_PASSWORD: ${QA_USER_PASSWORD}
+---
+- runFlow: login.yaml
+- tapOn: "Conversar"
+- runFlow:
+    when:
+      visible: "Só quero conversar"
+    commands:
+      - tapOn: "Só quero conversar"
+      - tapOn: "Começar prática"
+- extendedWaitUntil:
+    visible: "Mudar tema"
+    timeout: 30000
+- assertVisible: "Abrir professor"
+- tapOn: "Abrir professor"
+- assertVisible: "Ajuda do Talkito"
+- tapOn: "Voltar à conversa"
+- tapOn: "Sair da conversa"
+- assertVisible: "Abandonar este treino?"
+- assertVisible: "Continuar treino"
+- tapOn: "Continuar treino"
+- assertNotVisible: "Abandonar este treino?"
+

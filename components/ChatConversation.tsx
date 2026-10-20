@@ -1,4 +1,6 @@
 "use client";
+import { isTargetLanguageCode } from "@talkito/contracts";
+import { useUiLanguage, useLearningFetch } from "./LanguageProvider";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,14 +20,13 @@ import { TranslationButton } from "./TranslationButton";
 import { ScreenHeader } from "./ScreenHeader";
 import { TeacherChatPanel } from "./TeacherChatPanel";
 import { MessageWordPlayer } from "./MessageWordPlayer";
-import { VoiceButton } from "./VoiceButton";
 import { HuntWordsMission } from "./HuntWordsMission";
-import { parseHuntWords, detectHuntWordsInMessage, type HuntWord } from "@/lib/learning/word-hunting";
+import { parseHuntWords, detectHuntWordsInMessage, type HuntWord } from "@talkito/contracts";
 import { burstConfetti } from "@/lib/client/confetti";
 import type { ConversationFields, CorrectionFields, MessageFields, WordFields } from "@/lib/learning/conversations";
 import type { SelectionExplanation } from "@/lib/learning/selection-explanation";
 import { resolveSelectionState } from "@/lib/learning/selection-ui";
-import { joinSpeechSegments, releaseMicForPlayback, speechLanguageName, speechLocale, speechRecognitionErrorMessage } from "@/lib/learning/speech";
+import { joinSpeechSegments, releaseMicForPlayback, speechLocale, speechRecognitionErrorMessage } from "@/lib/learning/speech";
 import { computeActiveElapsedSeconds } from "@/lib/learning/chat-elapsed";
 import type { TeableRecord } from "@/lib/supabase/client";
 import { playSound } from "@/lib/client/ui-sound";
@@ -82,6 +83,10 @@ export function ChatConversation({
   transcriptEnabled,
   readOnly
 }: ChatConversationProps) {
+  const fetch = useLearningFetch();
+  const { t, locale, nativeLanguageCode: accountNativeLanguage } = useUiLanguage();
+  const nativeLanguageCode = conversation.fields.native_language_code ?? "pt-BR";
+  const speechDisplayName = isTargetLanguageCode(speechLanguage) ? t(`language.${speechLanguage}`) : t(`language.${nativeLanguageCode}`);
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
   const [corrections, setCorrections] = useState(initialCorrections);
@@ -214,7 +219,7 @@ export function ChatConversation({
 
   useEffect(() => {
     const speechWindow = window as SpeechWindow;
-    setSpeechSupport(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition ? "supported" : "unsupported");
+    queueMicrotask(() => setSpeechSupport(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition ? "supported" : "unsupported"));
     return () => {
       listeningDesiredRef.current = false;
       if (recognitionRestartTimerRef.current) clearTimeout(recognitionRestartTimerRef.current);
@@ -382,7 +387,7 @@ export function ChatConversation({
       };
 
       if (!response.ok || !data.ok || !data.userMessage || !data.assistantMessage) {
-        throw new Error(data.error ?? "Não foi possível enviar sua mensagem.");
+        throw new Error(data.error ?? t("chat.sendError"));
       }
 
       setMessages((current) => [
@@ -406,9 +411,7 @@ export function ChatConversation({
           playSound("achievement");
           vibrate("success");
           const wordNames = newlyFound.map((hw) => `"${hw.lemma}"`).join(", ");
-          const toastMsg = newlyFound.length === 1
-            ? `Palavra caçada: ${wordNames}!`
-            : `Palavras caçadas: ${wordNames}!`;
+          const toastMsg = t("wu.chat.hunted", { count: newlyFound.length, words: wordNames });
           setHuntToast(toastMsg);
           if (huntToastTimerRef.current) clearTimeout(huntToastTimerRef.current);
           huntToastTimerRef.current = setTimeout(() => setHuntToast(null), 3200);
@@ -427,7 +430,7 @@ export function ChatConversation({
       setMessages((current) => current.filter((message) => message.id !== optimisticMessageId));
       setText(cleanText);
       setFailedMessage(cleanText);
-      setError(normalizeChatError(sendError, "Não foi possível continuar a conversa agora. Sua mensagem foi preservada."));
+      setError(normalizeChatError(sendError, t("chat.sendPreserved")));
     } finally {
       window.clearTimeout(sendTimeoutId);
       setIsSending(false);
@@ -446,13 +449,13 @@ export function ChatConversation({
         body: JSON.stringify({ title: cleanTitle, interactionMode: nextInteractionMode })
       });
       const data = (await response.json()) as { ok?: boolean; error?: string; topic?: { fields?: { title?: string } } };
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível mudar o tema.");
+      if (!response.ok || !data.ok) throw new Error(data.error ?? t("chat.changeTopicError"));
       setActiveTopicTitle(data.topic?.fields?.title ?? cleanTitle);
       setActiveInteractionMode(nextInteractionMode);
       setNextTopicTitle("");
       setIsTopicDialogOpen(false);
     } catch (changeError) {
-      setError(normalizeChatError(changeError, "Não foi possível mudar o tema agora. Tente novamente."));
+      setError(normalizeChatError(changeError, t("chat.changeTopicRetry")));
     } finally {
       setIsSending(false);
     }
@@ -470,11 +473,11 @@ export function ChatConversation({
         body: JSON.stringify({ pausedMs: currentPausedMs() })
       });
       const data = (await response.json()) as { ok?: boolean; error?: string; redirectTo?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível finalizar a conversa.");
+      if (!response.ok || !data.ok) throw new Error(data.error ?? t("chat.finishError"));
       finalizedRef.current = true;
       router.push(data.redirectTo ?? `/resumo?conversationId=${conversation.id}`);
     } catch (finishError) {
-      setError(normalizeChatError(finishError, "Não foi possível finalizar a conversa agora. Tente novamente."));
+      setError(normalizeChatError(finishError, t("chat.finishRetry")));
     } finally {
       setIsSending(false); setClosing("none");
     }
@@ -488,12 +491,12 @@ export function ChatConversation({
     try {
       const response = await fetch(`/api/conversations/${conversation.id}/abandon`, { method: "POST" });
       const data = (await response.json()) as { ok?: boolean; error?: string; redirectTo?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível abandonar o treino.");
+      if (!response.ok || !data.ok) throw new Error(data.error ?? t("chat.abandonError"));
       finalizedRef.current = true;
       router.push(data.redirectTo ?? "/");
       router.refresh();
     } catch (abandonError) {
-      setError(normalizeChatError(abandonError, "Não foi possível abandonar o treino agora. Tente novamente."));
+      setError(normalizeChatError(abandonError, t("chat.abandonRetry")));
       setIsExitDialogOpen(false);
       setIsSending(false); setClosing("none");
     }
@@ -503,11 +506,11 @@ export function ChatConversation({
     if (!selectedText) return;
     setIsExplaining(true); setError(null);
     try {
-      const response = await fetch("/api/explain-selection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: selectedText, language: speechLanguage, context: selectionContext }) });
+      const response = await fetch("/api/explain-selection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: selectedText, language: speechLanguage, context: selectionContext, conversationId: conversation.id }) });
       const data = await response.json() as { ok?: boolean; error?: string; explanation?: SelectionExplanation };
-      if (!response.ok || !data.ok || !data.explanation) throw new Error(data.error ?? "Não foi possível explicar a seleção.");
+      if (!response.ok || !data.ok || !data.explanation) throw new Error(data.error ?? t("chat.explainError"));
       setSelectionExplanation(data.explanation);
-    } catch (explainError) { setError(normalizeChatError(explainError, "Não foi possível explicar a seleção agora.")); }
+    } catch (explainError) { setError(normalizeChatError(explainError, t("chat.explainRetry"))); }
     finally { setIsExplaining(false); }
   }
 
@@ -579,7 +582,7 @@ export function ChatConversation({
     recognition.onerror = (event) => {
       listeningDesiredRef.current = false;
       setIsListening(false);
-      const message = speechRecognitionErrorMessage(event.error);
+      const message = speechRecognitionErrorMessage(event.error, locale);
       if (message) setError(message);
     };
 
@@ -617,7 +620,7 @@ export function ChatConversation({
           listeningDesiredRef.current = false;
           recognitionRef.current = null;
           setIsListening(false);
-          setError(normalizeChatError(restartError, "O ditado foi interrompido. Toque no microfone para continuar."));
+          setError(normalizeChatError(restartError, t("chat.dictationRestart")));
         }
       }, 250);
     };
@@ -628,7 +631,7 @@ export function ChatConversation({
       listeningDesiredRef.current = false;
       recognitionRef.current = null;
       setIsListening(false);
-      setError(normalizeChatError(startError, "Não foi possível iniciar o ditado. Tente novamente."));
+      setError(normalizeChatError(startError, t("chat.dictationError")));
     }
   }
 
@@ -663,14 +666,15 @@ export function ChatConversation({
 
   return (
     <>
+      {accountNativeLanguage !== nativeLanguageCode ? <p role="status">{t("practice.originalLanguage", { language: t(`language.${nativeLanguageCode}`) })}</p> : null}
       <div className="top-row chat-header">
-        <ScreenHeader title="Conversa" subtitle="com a IA" centered />
+        <ScreenHeader title={t("chat.title")} subtitle={t("chat.subtitle")} centered />
         {!readOnly ? (
-          <button aria-label="Sair da conversa" className="ghost-icon-button" disabled={isSending} onClick={() => setIsExitDialogOpen(true)} type="button">
+          <button aria-label={t("chat.exit")} className="ghost-icon-button" disabled={isSending} onClick={() => setIsExitDialogOpen(true)} type="button">
             <LogOut aria-hidden="true" size={24} />
           </button>
         ) : (
-          <Link aria-label="Abrir calendário" className="ghost-icon-button" href="/calendario">
+          <Link aria-label={t("chat.calendar")} className="ghost-icon-button" href="/calendario">
             <TalkitoIcon name="calendar-desk" size={24} />
           </Link>
         )}
@@ -679,16 +683,16 @@ export function ChatConversation({
 
       <div className="chat-topic">
         <Bubble className="chat-topic-bubble">
-          <span className="eyebrow">Tópico</span>
+          <span className="eyebrow">{t("chat.topic")}</span>
           <span className="chat-topic-title">{activeTopicTitle}</span>
         </Bubble>
         <div className="chat-topic-actions">
           <button
-            aria-label="Chamar professor"
+            aria-label={t("chat.teacher")}
             className="ghost-icon-button"
             disabled={isSending}
             onClick={() => setIsTeacherOpen(true)}
-            title="Chamar professor"
+            title={t("chat.teacher")}
             type="button"
           >
             <TalkitoIcon name="teacher-chameleon" size={20} />
@@ -702,7 +706,7 @@ export function ChatConversation({
             }}
             type="button"
           >
-            <Shuffle aria-hidden="true" size={16} /> Mudar
+            <Shuffle aria-hidden="true" size={16} /> {t("chat.change")}
           </button>
         </div>
       </div>
@@ -720,6 +724,7 @@ export function ChatConversation({
 
       {isTeacherOpen ? (
         <TeacherChatPanel
+          nativeLanguageCode={nativeLanguageCode}
           conversationId={conversation.id}
           onClose={() => setIsTeacherOpen(false)}
           topicTitle={activeTopicTitle}
@@ -734,11 +739,11 @@ export function ChatConversation({
           titleId="change-topic-title"
         >
             <Shuffle aria-hidden="true" size={28} />
-            <h2 id="change-topic-title" className="section-title">Mudar o tema da conversa?</h2>
-            <p className="row-meta" id="change-topic-description">O histórico será preservado. A IA passa a conduzir a conversa pelo novo tema a partir da próxima mensagem.</p>
-            <label className="field-label" htmlFor="next-topic">Novo tema</label>
-            <input data-autofocus className="field-input" id="next-topic" onChange={(event) => setNextTopicTitle(event.target.value)} placeholder="Ex.: entrevista de emprego" value={nextTopicTitle} />
-            <div className="field-label">Como você quer praticar o novo tema?</div>
+            <h2 id="change-topic-title" className="section-title">{t("chat.changeTopicQuestion")}</h2>
+            <p className="row-meta" id="change-topic-description">{t("chat.changeTopicDescription")}</p>
+            <label className="field-label" htmlFor="next-topic">{t("chat.newTopic")}</label>
+            <input data-autofocus className="field-input" id="next-topic" onChange={(event) => setNextTopicTitle(event.target.value)} placeholder={t("chat.topicExample")} value={nextTopicTitle} />
+            <div className="field-label">{t("chat.practiceModeQuestion")}</div>
             <div className="interaction-choice-grid">
               {(["conversation", "simulation"] as const).map((mode) => {
                 const selected = nextInteractionMode === mode;
@@ -753,18 +758,18 @@ export function ChatConversation({
                     type="button"
                   >
                     {mode === "conversation" ? <TalkitoIcon name="listening-bubble" size={20} /> : <TalkitoIcon name="users" size={20} />}
-                    <span className="interaction-choice-title">{mode === "conversation" ? "Conversa" : "Simulação"}</span>
+                    <span className="interaction-choice-title">{mode === "conversation" ? t("chat.title") : t("chat.roleplay")}</span>
                     <span className="interaction-choice-help">
                       {mode === "conversation"
-                        ? "A IA conversa com você sobre o tema."
-                        : "A IA assume um papel da situação e você vive a cena."}
+                        ? t("chat.conversationModeDescription")
+                        : t("chat.roleplayModeDescription")}
                     </span>
                   </button>
                 );
               })}
             </div>
             <div className="modal-actions">
-              <button className="outline-button" disabled={isSending} onClick={() => setIsTopicDialogOpen(false)} type="button">Cancelar</button>
+              <button className="outline-button" disabled={isSending} onClick={() => setIsTopicDialogOpen(false)} type="button">{t("common.cancel")}</button>
               <button className="green-button" disabled={isSending || !nextTopicTitle.trim()} onClick={changeTopic} type="button">
                 <TalkitoIcon name="shuffle" size={16} /> Confirmar
               </button>
@@ -780,16 +785,16 @@ export function ChatConversation({
           titleId="exit-training-title"
         >
           <TalkitoIcon name="log-out" size={28} />
-          <h2 id="exit-training-title" className="section-title">Abandonar este treino?</h2>
+          <h2 id="exit-training-title" className="section-title">{t("chat.abandonQuestion")}</h2>
           <p className="row-meta" id="exit-training-description">
-            O treino será encerrado por completo e não poderá ser retomado. Os dados já salvos, como palavras e correções, serão preservados.
+            {t("chat.abandonDescription")}
           </p>
           <div className="modal-actions">
             <button data-autofocus className="outline-button" disabled={isSending} onClick={() => setIsExitDialogOpen(false)} type="button">
-              Continuar treino
+              {t("chat.keepPracticing")}
             </button>
             <button className="danger-button" disabled={isSending || closing === "abandon"} onClick={abandonConversation} type="button">
-              {closing === "abandon" ? <SpiralSpinner label="Abandonando..." size={16} /> : <TalkitoIcon name="log-out" size={16} />} Abandonar treino
+              {closing === "abandon" ? <SpiralSpinner label={t("chat.abandoning")} size={16} /> : <TalkitoIcon name="log-out" size={16} />} Abandonar treino
             </button>
           </div>
         </ModalDialog>
@@ -803,22 +808,22 @@ export function ChatConversation({
           titleId="finalize-conversation-title"
         >
           <TalkitoIcon name="teacher-chameleon" size={32} />
-          <h2 id="finalize-conversation-title" className="section-title">Finalizar e ver o resumo?</h2>
+          <h2 id="finalize-conversation-title" className="section-title">{t("chat.finishQuestion")}</h2>
           <p className="row-meta" id="finalize-conversation-description">
-            A conversa será encerrada e o resumo do treino será gerado. As palavras e correções já ficam valendo para a revisão.
+            {t("chat.finishDescription")}
           </p>
           <div className="modal-actions">
             <button data-autofocus className="outline-button" disabled={isSending} onClick={() => setIsFinalizeDialogOpen(false)} type="button">
-              Continuar conversando
+              {t("chat.keepTalking")}
             </button>
             <button className="green-button" disabled={isSending} onClick={() => { setIsFinalizeDialogOpen(false); void finishConversation(); }} type="button">
-              <TalkitoIcon name="check-stamp" size={16} /> Finalizar
+              <TalkitoIcon name="check-stamp" size={16} /> {t("chat.finish")}
             </button>
           </div>
         </ModalDialog>
       ) : null}
 
-      {closing === "finish" ? <LoadingScene variant="overlay" moment="think" palette="chat" title="Preparando seu resumo..." /> : null}
+      {closing === "finish" ? <LoadingScene variant="overlay" moment="think" palette="chat" title={t("chat.preparingSummary")} /> : null}
 
       <div className="chat-stack" ref={chatStackRef}>
         {messages.map((message) => {
@@ -835,27 +840,27 @@ export function ChatConversation({
                     showTranscript={transcriptEnabled}
                     text={message.fields.text}
                   />
-                ) : transcriptEnabled ? message.fields.text : "Resposta da IA disponível em áudio."}
+                ) : transcriptEnabled ? message.fields.text : t("chat.aiAudioOnly")}
                 {transcriptEnabled ? <div className="message-actions">
-                  <CopyButton compact label="Copiar mensagem da IA" text={message.fields.text} />
-                  <TranslationButton sourceLanguage={speechLanguage} text={message.fields.text} />
+                  <CopyButton compact label={t("chat.copyAi")} text={message.fields.text} />
+                  <TranslationButton conversationId={conversation.id} messageId={message.id} originalNativeLanguage={conversation.fields.native_language_code ?? "pt-BR"} sourceLanguage={speechLanguage} text={message.fields.text} />
                 </div> : null}
               </div>
             </div>
           ) : (
             <div key={message.id}>
               <div className="bubble user">
-                {transcriptEnabled ? highlightHuntWords(message.fields.text, huntWords) : "Mensagem enviada por você."}
+                {transcriptEnabled ? highlightHuntWords(message.fields.text, huntWords) : t("chat.userMessage")}
                 {transcriptEnabled ? <div className="message-actions">
-                  <CopyButton compact label="Copiar sua mensagem" text={message.fields.text} />
-                  <TranslationButton sourceLanguage={speechLanguage} text={message.fields.text} />
+                  <CopyButton compact label={t("chat.copyUser")} text={message.fields.text} />
+                  <TranslationButton conversationId={conversation.id} messageId={message.id} originalNativeLanguage={conversation.fields.native_language_code ?? "pt-BR"} sourceLanguage={speechLanguage} text={message.fields.text} />
                 </div> : null}
               </div>
               {messageCorrections.map((correction) => (
                 <div className="correction-block" key={correction.id}>
                   <div className="correction-title">
                     <span aria-hidden="true" className="correction-dot" />
-                    Correção
+                    {t("wu.chat.correction")}
                     <span className="correction-award" aria-hidden="true">+{messageCorrections.length}</span>
                   </div>
                   <div>
@@ -864,11 +869,10 @@ export function ChatConversation({
                   </div>
                   <div className="correction-title warning">
                     <span aria-hidden="true" className="correction-dot" />
-                    Por que isso importa?
+                    {t("wu.chat.why")}
                   </div>
                   <p className="row-meta">{correction.fields.explanation}</p>
-                  <CopyButton label="Copiar correção" text={correction.fields.corrected_text} />
-                  {audioEnabled ? <VoiceButton languageCode="pt-BR" text={correction.fields.explanation} label="Ouvir explicação" /> : null}
+                  <CopyButton label={t("chat.copyCorrection")} text={correction.fields.corrected_text} />
                 </div>
               ))}
             </div>
@@ -879,7 +883,7 @@ export function ChatConversation({
           <div className="chat-row">
             <IconBubble talkitoIcon="bot-chameleon" />
             <div className="bubble ai typing-bubble">
-              <LoadingDots srText="A IA está respondendo..." />
+              <LoadingDots srText={t("chat.responding")} />
             </div>
           </div>
         ) : null}
@@ -896,19 +900,19 @@ export function ChatConversation({
         ) : null}
 
         {selectedText ? <div className="selection-explainer" ref={selectionExplainerRef}>
-          <div><span className="eyebrow">Trecho selecionado</span><strong>{selectedText}</strong></div>
-          <button className="outline-button" disabled={isExplaining} onClick={explainSelectedText} type="button"><Languages aria-hidden="true" size={16} /> {isExplaining ? "Explicando..." : "Explicar seleção"}</button>
+          <div><span className="eyebrow">{t("chat.selection")}</span><strong>{selectedText}</strong></div>
+          <button className="outline-button" disabled={isExplaining} onClick={explainSelectedText} type="button"><Languages aria-hidden="true" size={16} /> {isExplaining ? t("chat.explaining") : t("chat.explain")}</button>
           {selectionExplanation ? <div className="selection-explanation" aria-live="polite">
-            <p><strong>Tradução:</strong> {selectionExplanation.translation}</p>
-            <p><strong>Gramática:</strong> {selectionExplanation.grammar}</p>
-            <p><strong>Como usar:</strong> {selectionExplanation.usage}</p>
-            {selectionExplanation.example ? <p><strong>Exemplo:</strong> {selectionExplanation.example}</p> : null}
+            <p><strong>{t("chat.translation")}</strong> {selectionExplanation.translation}</p>
+            <p><strong>{t("chat.grammar")}</strong> {selectionExplanation.grammar}</p>
+            <p><strong>{t("chat.usage")}</strong> {selectionExplanation.usage}</p>
+            {selectionExplanation.example ? <p><strong>{t("chat.example")}</strong> {selectionExplanation.example}</p> : null}
           </div> : null}
         </div> : null}
 
         {!readOnly ? <button className="outline-button full-button finalize-bar" disabled={isSending} onClick={requestFinalize} type="button">
           <Check aria-hidden="true" size={20} /> Finalizar conversa
-        </button> : <div className="empty-state">Esta conversa foi finalizada e está disponível apenas para consulta.</div>}
+        </button> : <div className="empty-state">{t("chat.readOnly")}</div>}
 
         <ConversationGoalProgress progress={messageGoal} readOnly={readOnly} />
 
@@ -925,13 +929,13 @@ export function ChatConversation({
             disabled={isSending || speechSupport === "checking"}
             onClick={toggleNativeSpeechRecognition}
             type="button"
-            aria-label={isListening ? "Parar transcrição" : "Falar mensagem"}
-            title={isListening ? "Parar transcrição" : `Falar em ${speechLanguageName(speechLanguage)}`}
+            aria-label={isListening ? t("chat.stopDictation") : t("chat.speakMessage")}
+            title={isListening ? t("chat.stopDictation") : t("speech.speakIn", { language: speechDisplayName })}
           >
             {speechSupport === "unsupported" ? <MicOff aria-hidden="true" size={20} /> : <Mic aria-hidden="true" size={20} />}
           </button>
           <textarea
-            aria-label="Mensagem para a IA"
+            aria-label={t("chat.messageLabel")}
             className="composer-input"
             disabled={isSending}
             maxLength={MAX_USER_MESSAGE_LENGTH}
@@ -942,24 +946,24 @@ export function ChatConversation({
                 sendMessage();
               }
             }}
-            placeholder={isListening ? "Ouvindo..." : "Escreva ou fale sua mensagem..."}
+            placeholder={isListening ? t("chat.listening") : t("chat.placeholder")}
             ref={composerInputRef}
             rows={1}
             value={text}
           />
-          <button className="send-button" disabled={isSending || !text.trim()} type="submit" aria-label="Enviar mensagem">
+          <button className="send-button" disabled={isSending || !text.trim()} type="submit" aria-label={t("chat.send")}>
             <Send aria-hidden="true" size={20} />
           </button>
         </form> : null}
         {!readOnly ? (
           <p className="speech-status" id="speech-recognition-status" aria-live="polite">
             {speechSupport === "unsupported"
-              ? "Reconhecimento de voz indisponível neste navegador. A digitação continua disponível."
+              ? t("chat.speechUnavailable")
               : isListening
-                ? `Ouvindo em ${speechLanguageName(speechLanguage)}. Pressione o microfone novamente para parar.`
+                ? t("speech.listeningIn", { language: speechDisplayName })
                 : isPolishingSpeech
-                  ? "Ajustando o texto ditado..."
-                  : `Reconhecimento de voz: ${speechLanguageName(speechLanguage)}.`}
+                  ? t("chat.polishing")
+                  : t("speech.recognitionLanguage", { language: speechDisplayName })}
           </p>
         ) : null}
         <div ref={chatEndRef} aria-hidden="true" />

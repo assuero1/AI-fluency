@@ -148,4 +148,27 @@ describe("endConversation idempotency", () => {
     );
     expect(Math.abs(Number(conversation.fields.duration_seconds) - expected)).toBeLessThanOrEqual(1);
   });
+  it('overlaps summary generation with credits, waits for durable confirmation, then reads word totals', async () => {
+    const { endConversation } = await import('../../lib/learning/feedback');
+    let release!: () => void;
+    let summaryStarted!: () => void;
+    const started = new Promise<void>(resolve => { summaryStarted = resolve; });
+    createChatCompletion.mockImplementation(async () => { summaryStarted(); return { content: '{}', tokensUsed: 1 }; });
+    const completed = endConversation('conversation-1', { beforeCompletion: () => new Promise<void>(resolve => { release = resolve; }) });
+    await started;
+    expect(createRecord).not.toHaveBeenCalled();
+    expect(listRecordsWhereAll.mock.calls.some(([table]) => table === 'words')).toBe(false);
+    release();
+    await completed;
+    expect(conversation.fields.status).toBe('completed');
+    expect(listRecordsWhereAll.mock.calls.some(([table]) => table === 'words')).toBe(true);
+  });
+
+  it('keeps the conversation active and does not persist feedback when credits fail', async () => {
+    const { endConversation } = await import('../../lib/learning/feedback');
+    await expect(endConversation('conversation-1', { beforeCompletion: async () => { throw Error('credit failed'); } })).rejects.toThrow('credit failed');
+    expect(conversation.fields.status).toBe('active');
+    expect(createRecord).not.toHaveBeenCalled();
+  });
+
 });

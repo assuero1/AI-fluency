@@ -1,11 +1,14 @@
 import { cache } from "react";
 import { getConnectionStatus, isDataBackendReady } from "@/lib/settings/status";
-import { getRequestSupabaseClient } from "@/lib/supabase/server";
+import { getRequestBearerToken, getRequestSupabaseClient } from "@/lib/supabase/server";
 import { getTeableClient, safeUpdateRecord, TeableRecord } from "@/lib/supabase/client";
 import { normalizeNewCardsQuota } from "./daily-queue";
 import { DEFAULT_LANGUAGE_LEVEL, isLanguageLevel } from "./levels";
 
 export type UserFields = {
+  native_language_expansion_enabled?: boolean;
+  native_language_code?: import('@talkito/contracts').NativeLanguageCode;
+  language_settings_version?: number;
   Name?: string;
   name?: string;
   avatar_url?: string;
@@ -42,6 +45,8 @@ export type LanguageProfileFields = {
 };
 
 export type OnboardingPayload = {
+  native_language_code?: import('@talkito/contracts').NativeLanguageCode;
+  expectedLanguageSettingsVersion?: number;
   name?: string;
   timezone?: string;
   language_code?: string;
@@ -68,9 +73,10 @@ export class UserLinkError extends Error {
 // por request; fora de request é passthrough.
 export const getSessionUser = cache(async function getSessionUser() {
   const supabase = await getRequestSupabaseClient();
+  const accessToken = await getRequestBearerToken();
   const {
     data: { user: authUser }
-  } = await supabase.auth.getUser();
+  } = await supabase.auth.getUser(accessToken);
   if (!authUser) {
     throw new UnauthenticatedError("Sessão expirada. Faça login novamente.");
   }

@@ -2724,7 +2724,8 @@ textarea:focus-visible,
 .flashcard-entry .row-meta { color: rgba(255,255,255,.78); }
 .flashcard-entry .eyebrow { color: var(--section-soft, #f1e6ff); display: flex; align-items: center; gap: 5px; }
 .flashcard-entry-icon, .flashcard-brand, .flashcard-trophy { width: 54px; height: 54px; border-radius: var(--radius-md); display: grid; place-items: center; background: rgba(255,255,255,.16); }
-.flashcard-screen { display: grid; gap: 22px; padding-bottom: 28px; }
+.flashcard-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding-bottom: 28px; }
+.flashcard-intro > div { min-width: 0; }
 .flashcard-intro { display: flex; gap: 16px; align-items: center; padding: var(--card-pad); border-radius: var(--radius-lg); background: var(--card); border: 1px solid var(--line-subtle); box-shadow: var(--shadow-sm); }
 .flashcard-brand { background: var(--brand); color: #fff; flex: 0 0 auto; }
 .flashcard-choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

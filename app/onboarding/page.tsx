@@ -1,10 +1,11 @@
+import { nativeLanguageCapabilities } from "@/lib/learning/native-language";
 import { AppShell } from "@/components/AppShell";
 import { OnboardingForm } from "@/components/OnboardingForm";
 import { getActiveLanguageProfile, getSessionUser, LanguageProfileFields } from "@/lib/learning/profile";
 import { getTeableClient } from "@/lib/supabase/client";
 
-export default async function OnboardingPage({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
-  const { mode } = await searchParams;
+export default async function OnboardingPage({ searchParams }: { searchParams: Promise<{ mode?: string; completed?: string }> }) {
+  const { mode, completed } = await searchParams;
   const user = await getSessionUser();
   const profile = user ? await getActiveLanguageProfile(user) : null;
   const profiles = user ? await getTeableClient().listRecords<LanguageProfileFields>("languageProfiles", 50) : [];
@@ -15,6 +16,9 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   return (
     <AppShell noNav>
       <OnboardingForm
+        initialCompleted={completed === "1" && Boolean(profile) && mode !== "language"}
+        initialName={completed === "1" ? user.fields.Name ?? "" : ""}
+        nativeCapabilities={nativeLanguageCapabilities(user.fields)}
         initialProfile={
           profile
             ? {

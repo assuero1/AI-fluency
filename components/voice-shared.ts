@@ -222,3 +222,8 @@ export function samplePlaybackStall(
   void audio.play().catch(() => undefined);
   return tracker;
 }
+
+export function stopActiveVoice() {
+  activeVoice?.stop();
+  activeVoice = null;
+}

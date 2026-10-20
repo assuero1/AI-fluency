@@ -1,4 +1,6 @@
 "use client";
+import { useUiLanguage, useLearningFetch } from "./LanguageProvider";
+import type { NativeLanguageCode } from "@talkito/contracts";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Send, X } from "lucide-react";
@@ -10,6 +12,7 @@ import type { MessageFields } from "@/lib/learning/conversations";
 import type { TeableRecord } from "@/lib/supabase/client";
 
 type TeacherChatPanelProps = {
+  nativeLanguageCode?: NativeLanguageCode;
   conversationId: string;
   topicTitle: string;
   onClose: () => void;
@@ -22,7 +25,9 @@ type TeacherLoadState =
   | { status: "error"; message: string }
   | { status: "ready"; messages: TeacherMessage[] };
 
-export function TeacherChatPanel({ conversationId, topicTitle, onClose }: TeacherChatPanelProps) {
+export function TeacherChatPanel({ nativeLanguageCode = "pt-BR", conversationId, topicTitle, onClose }: TeacherChatPanelProps) {
+  const fetch = useLearningFetch();
+  const { t } = useUiLanguage();
   const [loadState, setLoadState] = useState<TeacherLoadState>({ status: "loading" });
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,15 +43,15 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
     try {
       const response = await fetch(`/api/conversations/${conversationId}/teacher/messages`);
       const data = (await response.json()) as { ok?: boolean; error?: string; messages?: TeacherMessage[] };
-      if (!response.ok || !data.ok || !data.messages) throw new Error(data.error ?? "Não foi possível carregar o professor.");
+      if (!response.ok || !data.ok || !data.messages) throw new Error(data.error ?? t("teacher.loadError"));
       setLoadState({ status: "ready", messages: sortByCreatedAt(data.messages) });
     } catch (loadError) {
-      setLoadState({ status: "error", message: normalizeTeacherError(loadError, "Não foi possível carregar a conversa com o professor.") });
+      setLoadState({ status: "error", message: normalizeTeacherError(loadError, t("teacher.loadError")) });
     }
-  }, [conversationId]);
+  }, [conversationId, fetch, t]);
 
   useEffect(() => {
-    void loadHistory();
+    queueMicrotask(() => { void loadHistory(); });
   }, [loadHistory]);
 
   useEffect(() => {
@@ -83,7 +88,7 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
         text: cleanText,
         audio_url: "",
         transcript_text: cleanText,
-        language_detected: "pt-BR",
+        language_detected: nativeLanguageCode,
         tokens_used: 0,
         channel: "teacher",
         created_at: new Date().toISOString()
@@ -117,7 +122,7 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
         assistantMessage?: TeacherMessage;
       };
       if (!response.ok || !data.ok || !data.userMessage || !data.assistantMessage) {
-        throw new Error(data.error ?? "Não foi possível enviar sua dúvida.");
+        throw new Error(data.error ?? t("teacher.sendError"));
       }
 
       setLoadState((current) =>
@@ -143,7 +148,7 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
       );
       setText(cleanText);
       setFailedDraft(cleanText);
-      setSendError(normalizeTeacherError(sendQuestionError, "Não foi possível enviar sua dúvida agora. O texto foi preservado."));
+      setSendError(normalizeTeacherError(sendQuestionError, t("teacher.sendPreserved")));
     } finally {
       window.clearTimeout(timeoutId);
       setBusy(false);
@@ -165,12 +170,12 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
         <div className="teacher-chat-heading">
           <TalkitoIcon name="teacher-chameleon" size={32} />
           <div>
-            <h2 id="teacher-chat-title" className="section-title">Professor de IA</h2>
-            <p className="row-meta" id="teacher-chat-description">Dúvidas sobre esta prática: {topicTitle}</p>
+            <h2 id="teacher-chat-title" className="section-title">{t("teacher.title")}</h2>
+            <p className="row-meta" id="teacher-chat-description">{t("teacher.topic", { topic: topicTitle })}</p>
           </div>
         </div>
         <button
-          aria-label="Fechar professor"
+          aria-label={t("teacher.close")}
           className="teacher-chat-close"
           disabled={busy}
           onClick={onClose}
@@ -180,13 +185,13 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
         </button>
       </div>
 
-      <p className="teacher-chat-notice">Este chat não conta na sua meta e não altera a conversa principal.</p>
+      <p className="teacher-chat-notice">{t("teacher.notice")}</p>
 
       <div className="teacher-chat-history" ref={historyRef}>
         {loadState.status === "loading" ? (
           <div className="teacher-chat-state">
-            <SpiralSpinner label="Carregando conversa com o professor..." size={24} />
-            <p className="row-meta">Carregando conversa com o professor...</p>
+            <SpiralSpinner label={t("teacher.loading")} size={24} />
+            <p className="row-meta">{t("teacher.loading")}</p>
           </div>
         ) : null}
 
@@ -194,14 +199,14 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
           <div className="teacher-chat-state">
             <div className="inline-error" role="alert">{loadState.message}</div>
             <button className="outline-button" onClick={() => void loadHistory()} type="button">
-              Tentar carregar novamente
+              {t("teacher.retryLoad")}
             </button>
           </div>
         ) : null}
 
         {loadState.status === "ready" && readyMessages.length === 0 ? (
           <div className="teacher-chat-state empty">
-            Pergunte sobre uma frase, correção, palavra ou sobre como responder na situação.
+            {t("teacher.empty")}
           </div>
         ) : null}
 
@@ -242,11 +247,11 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
           void sendQuestion();
         }}
       >
-        <button className="send-button" disabled={busy || !text.trim() || loadState.status !== "ready"} type="submit" aria-label="Enviar pergunta ao professor">
+        <button className="send-button" disabled={busy || !text.trim() || loadState.status !== "ready"} type="submit" aria-label={t("teacher.send")}>
           <Send aria-hidden="true" size={20} />
         </button>
         <textarea
-          aria-label="Pergunta para o professor"
+          aria-label={t("teacher.question")}
           className="composer-input"
           disabled={busy || loadState.status !== "ready"}
           onChange={(event) => setText(event.target.value)}
@@ -256,7 +261,7 @@ export function TeacherChatPanel({ conversationId, topicTitle, onClose }: Teache
               void sendQuestion();
             }
           }}
-          placeholder="Tire sua dúvida com o professor..."
+          placeholder={t("teacher.placeholder")}
           ref={composerRef}
           rows={1}
           value={text}

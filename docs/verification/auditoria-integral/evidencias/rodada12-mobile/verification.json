@@ -1,0 +1,82 @@
+{
+  "at": "2026-10-20T16:22:45.865236+00:00",
+  "unit": {
+    "files": 278,
+    "passed": 2072,
+    "failed": 0
+  },
+  "typecheck": {
+    "passed": true
+  },
+  "focusedLint": {
+    "passed": true,
+    "warnings": 0
+  },
+  "isolatedBackendBuild": {
+    "passed": true
+  },
+  "scope": {
+    "baseline": "dpl_DspErLTGjfyb2gVmzDbcUgQ5ZEBK",
+    "changedFiles": [
+      "lib/learning/surface-vocabulary.ts",
+      "lib/learning/meaning-verification.ts",
+      "lib/learning/vocabulary-selection.ts",
+      "lib/learning/feedback.ts",
+      "lib/supabase/client.ts",
+      "app/api/conversations/[conversationId]/end/route.ts"
+    ],
+    "addedFiles": [
+      "lib/learning/vocabulary-wire.ts",
+      "lib/learning/known-vocabulary-credit.ts"
+    ],
+    "personalDataUsedOrAltered": false,
+    "apkChangeRequired": false
+  },
+  "databaseTests": {
+    "dryRunRolledBack": true,
+    "postMigrationRetestRolledBack": true,
+    "atomicBatch": true,
+    "repeatDoesNotDoubleUses": true,
+    "dateBoundsPreserved": true,
+    "sensesAndReviewUnchanged": true,
+    "otherTenantRejected": true,
+    "anonExecuteDenied": true,
+    "securityInvoker": true,
+    "duplicateWordRejected": true,
+    "partialFailureRolledBack": true,
+    "advisors": "MCP not authorized for this project; explicit SQL privilege, scope and rollback checks passed."
+  },
+  "emulator": {
+    "apk": 30,
+    "device": "emulator-5584",
+    "passed": true,
+    "finishAndSaveViaUI": true,
+    "knownUsagePreserved": true,
+    "badAccentsNotSaved": true,
+    "physicalDevice": false
+  },
+  "finalDeployment": {
+    "id": "dpl_CtnWJgzqP3SEpWXZ7vRa8qYj7HUg",
+    "ready": true,
+    "alias": "https://talkito-mu.vercel.app"
+  },
+  "reload": {
+    "status": 200,
+    "noLexicalAi": true,
+    "countsUnchanged": true,
+    "pendingCacheTtlMs": 600000,
+    "explicitRetryWorks": true
+  },
+  "cleanup": {
+    "passed": true,
+    "explicitRowsRemoved": 196,
+    "syntheticIdentityRemoved": true,
+    "credentialsRemoved": true,
+    "globalSessionsRevoked": true,
+    "dedicatedAvdClearedAndStopped": true
+  },
+  "recentRuntimeErrors": {
+    "errorOrFatalFound": 0,
+    "window": "10m, final deployment only"
+  }
+}

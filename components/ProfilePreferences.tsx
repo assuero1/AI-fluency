@@ -1,4 +1,5 @@
 "use client";
+import { useLearningFetch, useUiLanguage } from "./LanguageProvider";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -27,14 +28,16 @@ type ProfilePreferencesProps = {
 };
 
 const correctionOptions = [
-  { value: "Corrigir sempre", meta: "explica o erro durante a conversa" },
-  { value: "Corrigir no final", meta: "mantém o fluxo mais natural" },
-  { value: "Só quando eu pedir", meta: "modo conversa livre" }
-];
+  { value: "Corrigir sempre", label: "choice.correction.always", meta: "wu.profile.correctionAlwaysHint" },
+  { value: "Corrigir no final", label: "choice.correction.end", meta: "wu.profile.correctionEndHint" },
+  { value: "Só quando eu pedir", label: "choice.correction.request", meta: "wu.profile.correctionRequestHint" }
+] as const;
 
 const NAME_SAVE_DELAY_MS = 800;
 
 export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
+  const { t } = useUiLanguage();
+  const fetch = useLearningFetch();
   const router = useRouter();
   const [name, setName] = useState(initial.user.name);
   const [activeLanguageId, setActiveLanguageId] = useState(initial.user.activeLanguageId);
@@ -65,8 +68,7 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
   }, []);
 
   useEffect(() => {
-    setSoundEnabledState(isSoundEnabled());
-    setHapticsEnabledState(isHapticsEnabled());
+    queueMicrotask(() => { setSoundEnabledState(isSoundEnabled()); setHapticsEnabledState(isHapticsEnabled()); });
   }, []);
 
   async function request(path: string, method: "PATCH" | "POST" | "DELETE", body?: Record<string, unknown>) {
@@ -76,7 +78,7 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
       body: body ? JSON.stringify(body) : undefined
     });
     const data = (await response.json()) as { ok?: boolean; error?: string; confirmationToken?: string; confirmationPhrase?: string };
-    if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível salvar a alteração.");
+    if (!response.ok || !data.ok) throw new Error(data.error ?? t('wu.profile.saveFailed'));
     return data;
   }
 
@@ -97,7 +99,7 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
       router.refresh();
     } catch (requestError) {
       setNameStatus("idle");
-      setError(messageFrom(requestError));
+      setError(messageFrom(requestError, t('wu.profile.actionFailed')));
     }
   }
 
@@ -123,11 +125,11 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
     setError(null);
     try {
       await request("/api/profile", "PATCH", { activeLanguageId: nextId });
-      setNotice("Idioma ativo atualizado.");
+      setNotice(t('wu.profile.activeSaved'));
       router.refresh();
     } catch (requestError) {
       setActiveLanguageId(previous);
-      setError(messageFrom(requestError));
+      setError(messageFrom(requestError, t('wu.profile.actionFailed')));
     } finally {
       setPending(null);
     }
@@ -141,11 +143,11 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
     setError(null);
     try {
       await request("/api/preferences", "PATCH", next);
-      setNotice("Preferências atualizadas.");
+      setNotice(t('wu.profile.preferencesSaved'));
       router.refresh();
     } catch (requestError) {
       setPreferences(previous);
-      setError(messageFrom(requestError));
+      setError(messageFrom(requestError, t('wu.profile.actionFailed')));
     } finally {
       setPending(null);
     }
@@ -167,11 +169,11 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
     setError(null);
     try {
       const data = await request("/api/data/delete-confirmation", "POST");
-      if (!data.confirmationToken || !data.confirmationPhrase) throw new Error("Não foi possível preparar a confirmação.");
+      if (!data.confirmationToken || !data.confirmationPhrase) throw new Error(t('wu.profile.confirmFailed'));
       setDeleteChallenge({ token: data.confirmationToken, phrase: data.confirmationPhrase });
       setDeletePhrase("");
     } catch (requestError) {
-      setError(messageFrom(requestError));
+      setError(messageFrom(requestError, t('wu.profile.actionFailed')));
     } finally {
       setPending(null);
     }
@@ -184,10 +186,10 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
     try {
       await request("/api/data", "DELETE", { confirmationToken: deleteChallenge.token, phrase: deletePhrase });
       setDeleteChallenge(null);
-      setNotice(`Histórico de ${activeLanguage?.languageName ?? "este idioma"} removido. Seu perfil, preferências e outros idiomas foram preservados.`);
+      setNotice(t('wu.profile.historyCleared', { language: activeLanguage?.languageName ?? t('wu.profile.thisLanguage') }));
       router.refresh();
     } catch (requestError) {
-      setError(messageFrom(requestError));
+      setError(messageFrom(requestError, t('wu.profile.actionFailed')));
     } finally {
       setPending(null);
     }
@@ -202,9 +204,9 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
           <IconBubble talkitoIcon="user-round" />
           <div className="row-copy">
             <label className="field-label" htmlFor="profile-name">
-              Nome
-              {nameStatus === "saving" ? <span className="row-meta"> · salvando…</span> : null}
-              {nameStatus === "saved" ? <span className="row-meta"> · salvo</span> : null}
+              {t('wu.profile.name')}
+              {nameStatus === "saving" ? <span className="row-meta"> · {t('wu.profile.saving')}</span> : null}
+              {nameStatus === "saved" ? <span className="row-meta"> · {t('wu.profile.saved')}</span> : null}
             </label>
             <input
               autoComplete="name"
@@ -213,17 +215,17 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
               maxLength={80}
               onBlur={handleNameBlur}
               onChange={(event) => handleNameChange(event.target.value)}
-              placeholder="Seu nome"
+              placeholder={t('wu.profile.yourName')}
               value={name}
             />
             <div className="row-meta">
-              {activeLanguage?.languageName ?? "Idioma"} · {activeLanguage?.level ?? "Nível"}
+              {activeLanguage?.languageName ?? t('wu.profile.language')} · {activeLanguage?.level ?? t('wu.profile.level')}
             </div>
           </div>
         </div>
         {initial.languageProfiles.length > 0 ? (
           <label className="profile-select-row">
-            <span>Idioma ativo</span>
+            <span>{t('wu.profile.activeLanguage')}</span>
             <select disabled={pending === "language"} onChange={(event) => void saveActiveLanguage(event.target.value)} value={activeLanguageId}>
               {initial.languageProfiles.map((profile) => (
                 <option key={profile.id} value={profile.id}>{profile.languageName} · {profile.level}</option>
@@ -235,13 +237,13 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
 
       {initial.activeProfile ? (
         <section className="section">
-          <h2 className="section-title">Qual seu nível?</h2>
+          <h2 className="section-title">{t('onboarding.levelPrompt')}</h2>
           <LevelPills level={preferences.level} onChange={(option) => savePreference({ level: option })} />
         </section>
       ) : null}
 
       <section className="section">
-        <h2 className="section-title">Meta diária de prática</h2>
+        <h2 className="section-title">{t('wu.profile.dailyGoal')}</h2>
         <div className="settings-list options-row">
           {dailyGoalOptions.map((option) => (
             <button
@@ -255,29 +257,29 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
             </button>
           ))}
         </div>
-        <p className="row-meta">Qualquer prática conta: conversa, treino de cards ou palavras novas.</p>
+        <p className="row-meta">{t('wu.profile.dailyGoalHint')}</p>
       </section>
 
       <section className="section">
-        <h2 className="section-title">Lembrete diário</h2>
+        <h2 className="section-title">{t('wu.profile.reminder')}</h2>
         <label className="profile-select-row">
-          <span>Horário do aviso</span>
+          <span>{t('wu.profile.reminderTime')}</span>
           <select
             disabled={pending === "preferences"}
             onChange={(event) => savePreference({ reminderHour: event.target.value === "" ? null : Number(event.target.value) })}
             value={preferences.reminderHour ?? ""}
           >
-            <option value="">Desativado</option>
+            <option value="">{t('wu.profile.disabled')}</option>
             {Array.from({ length: 24 }, (_, hour) => (
               <option key={hour} value={hour}>{String(hour).padStart(2, "0")}:00</option>
             ))}
           </select>
         </label>
-        <p className="row-meta">Enviado só nos dias em que você ainda não praticou.</p>
+        <p className="row-meta">{t('wu.profile.reminderHint')}</p>
       </section>
 
       <section className="section">
-        <h2 className="section-title">Como a IA deve te corrigir?</h2>
+        <h2 className="section-title">{t('wu.profile.corrections')}</h2>
         <div className="settings-list">
           {correctionOptions.map((option) => (
             <button
@@ -290,8 +292,8 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
             >
               {preferences.correctionStyle === option.value ? <Check aria-hidden="true" size={16} /> : <span aria-hidden="true" className="choice-placeholder" />}
               <span className="row-copy">
-                <span className="row-title">{option.value}</span>
-                <span className="row-meta">{option.meta}</span>
+                <span className="row-title">{t(option.label)}</span>
+                <span className="row-meta">{t(option.meta)}</span>
               </span>
             </button>
           ))}
@@ -299,30 +301,30 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
       </section>
 
       <section className="section">
-        <h2 className="section-title">Áudio e aprendizagem</h2>
+        <h2 className="section-title">{t('wu.profile.audioLearning')}</h2>
         <div className="settings-card">
-          <ToggleRow checked={preferences.transcriptEnabled} label="Mostrar transcrição" onChange={(checked) => savePreference({ transcriptEnabled: checked })} />
-          <ToggleRow checked={preferences.calendarMemoryEnabled} label="Usar memória do calendário" onChange={(checked) => savePreference({ calendarMemoryEnabled: checked })} />
+          <ToggleRow checked={preferences.transcriptEnabled} label={t('preferences.transcript')} onChange={(checked) => savePreference({ transcriptEnabled: checked })} />
+          <ToggleRow checked={preferences.calendarMemoryEnabled} label={t('wu.profile.calendarMemory')} onChange={(checked) => savePreference({ calendarMemoryEnabled: checked })} />
         </div>
       </section>
 
       <section className="section">
-        <h2 className="section-title">Som e vibração</h2>
+        <h2 className="section-title">{t('wu.profile.soundVibration')}</h2>
         <div className="settings-card">
-          <ToggleRow checked={soundEnabled} label="Sons do app" onChange={handleSoundEnabledChange} />
-          <ToggleRow checked={hapticsEnabled} label="Vibração" onChange={handleHapticsEnabledChange} />
+          <ToggleRow checked={soundEnabled} label={t('wu.profile.appSounds')} onChange={handleSoundEnabledChange} />
+          <ToggleRow checked={hapticsEnabled} label={t('wu.profile.vibration')} onChange={handleHapticsEnabledChange} />
         </div>
       </section>
 
       <section className="section">
-        <h2 className="section-title">Seus dados</h2>
+        <h2 className="section-title">{t('wu.profile.yourData')}</h2>
         <div className="settings-list">
           <a className="settings-row" href="/api/export">
-            <span className="selector-item"><Download aria-hidden="true" size={20} /> Exportar dados</span>
+            <span className="selector-item"><Download aria-hidden="true" size={20} /> {t('wu.profile.export')}</span>
             <span className="link-action">JSON</span>
           </a>
           <button className="settings-row destructive-row" disabled={pending === "delete-challenge"} onClick={openDeleteConfirmation} type="button">
-            <span className="selector-item"><Trash2 aria-hidden="true" size={20} /> Limpar histórico deste idioma</span>
+            <span className="selector-item"><Trash2 aria-hidden="true" size={20} /> {t('wu.profile.clearHistory')}</span>
             {pending === "delete-challenge" ? <Loader2 aria-hidden="true" className="animate-spin" size={20} /> : <ShieldAlert aria-hidden="true" size={20} />}
           </button>
         </div>
@@ -339,15 +341,15 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
           titleId="delete-title"
         >
             <ShieldAlert aria-hidden="true" size={28} />
-            <h2 id="delete-title" className="section-title">Limpar histórico de {activeLanguage?.languageName ?? "este idioma"}?</h2>
-            <p className="row-meta" id="delete-description">Conversas, correções, palavras, feedbacks e práticas deste idioma serão removidos. Seu perfil, preferências e os outros idiomas serão preservados.</p>
-            <label className="field-label" htmlFor="delete-phrase">Digite {deleteChallenge.phrase} para confirmar</label>
+            <h2 id="delete-title" className="section-title">{t('wu.profile.clearTitle', { language: activeLanguage?.languageName ?? t('wu.profile.thisLanguage') })}</h2>
+            <p className="row-meta" id="delete-description">{t('wu.profile.clearDescription')}</p>
+            <label className="field-label" htmlFor="delete-phrase">{t('wu.profile.clearPhrase', { phrase: deleteChallenge.phrase })}</label>
             <input data-autofocus id="delete-phrase" className="field-input" onChange={(event) => setDeletePhrase(event.target.value)} value={deletePhrase} />
             <div className="modal-actions">
-              <button className="outline-button" disabled={pending === "delete-history"} onClick={() => setDeleteChallenge(null)} type="button">Cancelar</button>
+              <button className="outline-button" disabled={pending === "delete-history"} onClick={() => setDeleteChallenge(null)} type="button">{t('common.cancel')}</button>
               <button className="danger-button" disabled={pending === "delete-history" || deletePhrase.trim().length === 0} onClick={deleteHistory} type="button">
                 {pending === "delete-history" ? <Loader2 aria-hidden="true" className="animate-spin" size={20} /> : <Trash2 aria-hidden="true" size={20} />}
-                Limpar histórico
+                {t('wu.profile.clearAction')}
               </button>
             </div>
         </ModalDialog>
@@ -365,6 +367,6 @@ function ToggleRow({ checked, label, onChange }: { checked: boolean; label: stri
   );
 }
 
-function messageFrom(error: unknown) {
-  return error instanceof Error ? error.message : "Não foi possível concluir a alteração.";
+function messageFrom(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }

@@ -62,12 +62,12 @@ function ConnectionCard({
 export default async function ConnectionsPage() {
   const status = await getConnectionStatus();
   const ttsProvider = status.tts?.provider;
-  const ttsStatusLabel = ttsProvider === "kokoro-vps"
+  const ttsStatusLabel = ttsProvider === "openrouter" ? "Voz — OpenRouter" : ttsProvider === "kokoro-vps"
     ? "Kokoro — VPS própria"
     : ttsProvider === "deepinfra-kokoro"
       ? "Kokoro — DeepInfra"
       : "Chatterbox — DeepInfra";
-  const ttsMeta = ttsProvider === "kokoro-vps"
+  const ttsMeta = ttsProvider === "openrouter" ? `OpenRouter (${status.tts?.model ?? "modelo não definido"})` : ttsProvider === "kokoro-vps"
     ? "VPS de voz (URL, API key e voz padrão)"
     : ttsProvider === "deepinfra-kokoro"
       ? `DeepInfra (${status.tts?.model ?? "modelo não definido"})`
@@ -82,14 +82,22 @@ export default async function ConnectionsPage() {
       <section className="section choice-list">
         <ConnectionCard
           title="IA de conversa"
-          meta="Provider, API key e modelo"
+          meta="API, chave e modelo"
           icon={KeyRound}
           tone="primary"
           connected={status.ai.configured}
           lines={[
-            { label: "Provider", value: status.ai.provider },
+            { label: "API", value: status.ai.provider },
             { label: "API key", value: status.ai.apiKeyMasked ?? "não configurada" },
-            { label: "Modelo", value: status.ai.chatModel ?? "não configurado" }
+            { label: "Modelo", value: status.ai.chatModel ?? "não configurado" },
+            { label: "Seleção do modelo", value: status.ai.modelSelection === "env" ? "Variáveis do servidor" : "Configurações do app" },
+            ...(status.ai.openRouterRouting ? [
+              { label: "Provedores preferidos", value: status.ai.openRouterRouting.order?.join(", ") ?? "Automático" },
+              { label: "Provedores permitidos", value: status.ai.openRouterRouting.only?.join(", ") ?? "Todos disponíveis" },
+              { label: "Fallback de provedor", value: status.ai.openRouterRouting.allow_fallbacks ? "Habilitado" : "Desabilitado" },
+              { label: "Ordenação", value: status.ai.openRouterRouting.sort ?? "Ordem configurada/padrão" },
+              { label: "Exigir parâmetros", value: status.ai.openRouterRouting.require_parameters ? "Sim" : "Não" }
+            ] : [])
           ]}
           testEndpoint="/api/settings/test-ai"
         >
@@ -97,6 +105,7 @@ export default async function ConnectionsPage() {
             aiConfigured={status.ai.configured}
             currentModel={status.ai.chatModel}
             modelSource={status.ai.modelSource}
+            disabled={status.ai.modelSelection === "env"}
           />
         </ConnectionCard>
         <ConnectionCard
@@ -121,7 +130,15 @@ export default async function ConnectionsPage() {
             { label: "Provedor", value: ttsStatusLabel },
             { label: "API key", value: (status.tts?.apiKeyMasked ?? status.kokoro.apiKeyMasked) ?? "não configurada" },
             { label: "Voz", value: status.tts?.defaultVoice || status.kokoro.defaultVoice },
-            { label: "Formato", value: status.tts?.outputFormat || status.kokoro.outputFormat }
+            { label: "Formato", value: status.tts?.outputFormat || status.kokoro.outputFormat },
+            ...(ttsProvider === "deepinfra-kokoro" ? [
+              { label: "Fallback OpenRouter", value: (status.tts?.providerDetails?.openrouterFallbackModel as string | undefined) || "Desabilitado" }
+            ] : []),
+            ...(ttsProvider === "openrouter" ? [
+              { label: "Provedor de inferência", value: "Automático (OpenRouter)" },
+              { label: "Modelos de fallback", value: (status.tts?.providerDetails?.fallbackModels as string[] | undefined)?.join(" → ") || "Desabilitado" },
+              { label: "Fallback DeepInfra direta", value: status.tts?.providerDetails?.deepinfraFallback ? "Habilitado" : "Desabilitado" }
+            ] : [])
           ]}
           testEndpoint="/api/settings/test-tts"
         />

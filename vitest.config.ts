@@ -9,6 +9,6 @@ export default defineConfig({
     }
   },
   test: {
-    include: ["tests/unit/**/*.test.ts"]
+    include: ["tests/unit/**/*.test.ts", "mobile/src/features/**/*.test.tsx", "mobile/src/components/**/*.test.tsx", "mobile/src/audio/**/*.test.ts"]
   }
 });

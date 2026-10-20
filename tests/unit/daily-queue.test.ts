@@ -100,7 +100,23 @@ describe("computeDailyQueue", () => {
       reviewed(`due-${index}`, "2026-08-01T09:00:00.000Z"));
     const queue = computeDailyQueue(words, { now: NOW });
     expect(queue.sessionWordIds).toHaveLength(DAILY_SESSION_CAP);
-    expect(queue.remainingWordIds).toHaveLength(5);
+    expect(queue.remainingWordIds).toHaveLength(20);
+  });
+
+  it("keeps unfinished due words available for the next daily session", () => {
+    const words = Array.from({ length: 35 }, (_, index) =>
+      reviewed(`due-${index}`, "2026-08-01T09:00:00.000Z"));
+    const first = computeDailyQueue(words, { now: NOW });
+    const reviewedIds = new Set(first.sessionWordIds);
+    const afterFirstSession = words.map((item) => reviewedIds.has(item.id)
+      ? reviewed(item.id, "2026-08-10T09:00:00.000Z")
+      : item);
+    const second = computeDailyQueue(afterFirstSession, { now: NOW });
+
+    expect(first.sessionWordIds).toHaveLength(15);
+    expect(second.sessionWordIds).toHaveLength(15);
+    expect(second.remainingWordIds).toHaveLength(5);
+    expect(second.sessionWordIds.every((id) => !reviewedIds.has(id))).toBe(true);
   });
 
   it("interleaves new cards into the session order", () => {

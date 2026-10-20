@@ -337,3 +337,8 @@ describe("addManualWordSense", () => {
     expect(createRecord).not.toHaveBeenCalled();
   });
 });
+
+vi.mock("../../lib/learning/meaning-verification", async () => {
+  const approved = await import("../helpers/verified-meanings");
+  return { verifyVocabularyMeanings: vi.fn(approved.verifyVocabularyMeanings), assertVerifiedMeanings: vi.fn(approved.assertVerifiedMeanings) };
+});

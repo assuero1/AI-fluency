@@ -1,0 +1,21 @@
+appId: com.talkito.mobile.development
+env:
+  QA_USER_EMAIL: ${QA_USER_EMAIL}
+  QA_USER_PASSWORD: ${QA_USER_PASSWORD}
+---
+- runFlow: login.yaml
+- tapOn: "Perfil"
+- extendedWaitUntil:
+    visible: "Seu aprendizado, do seu jeito"
+    timeout: 30000
+- assertVisible: "Idioma ativo"
+- assertVisible: "Voz e leitura"
+- scrollUntilVisible:
+    element:
+      text: "Seus dados"
+    direction: DOWN
+- tapOn: "Seus dados"
+- assertVisible: "Exportar dados"
+- assertVisible: "Limpar histórico deste idioma"
+- assertVisible: "Sair da conta"
+

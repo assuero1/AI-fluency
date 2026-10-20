@@ -17,7 +17,8 @@ import { generateSentencesForWords } from "../../lib/learning/new-words";
 const messagesOf = (callIndex: number) => createChatCompletion.mock.calls[callIndex][0] as Array<{ role: string; content: string }>;
 const userContent = (callIndex: number) => messagesOf(callIndex).find((message) => message.role === "user")?.content ?? "";
 const systemContent = (callIndex: number) => messagesOf(callIndex).find((message) => message.role === "system")?.content ?? "";
-const sentence = (text: string, word: string) => ({ text, translation: `tradução: ${text}`, word });
+const sentence = (text: string, word: string) => ({ text, translation: `tradução: ${text}`, word,
+  supportWords: text.toLowerCase().split(" ").map((text) => ({ text, translation: `apoio: ${text}` })) });
 
 // Palavras de conteúdo cobertas pelo "vocabulário conhecido" para as frases passarem na validação.
 const KNOWN = ["bright", "warm", "high", "white", "round", "pale", "big", "near", "soft", "golden", "hot", "quiet", "huge", "old"];
@@ -145,10 +146,15 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
     expect(options.maxTokens).toBeGreaterThan(1600);
   });
 
-  it("mantém o piso de 1600 maxTokens para pedidos pequenos", async () => {
+  it("reserva tokens para as dicas mesmo em pedidos pequenos", async () => {
     createChatCompletion.mockResolvedValue({ content: JSON.stringify({ sentences: [] }) });
     await generateSentencesForWords([{ id: "w1", lemma: "bread" }], [], "Inglês", "B1");
     const options = createChatCompletion.mock.calls[0][1] as { maxTokens?: number };
-    expect(options.maxTokens).toBe(1600);
+    expect(options.maxTokens).toBeGreaterThanOrEqual(1600);
   });
+});
+
+vi.mock("../../lib/learning/meaning-verification", async () => {
+  const approved = await import("../helpers/verified-meanings");
+  return { verifyVocabularyMeanings: vi.fn(approved.verifyVocabularyMeanings), assertVerifiedMeanings: vi.fn(approved.assertVerifiedMeanings) };
 });

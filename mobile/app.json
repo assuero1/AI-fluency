@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "mobile",
+    "slug": "mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/talkito-launcher-v6.png",
+    "scheme": "mobile",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "icon": "./assets/images/talkito-launcher-v6.png"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FFF8E8",
+        "foregroundImage": "./assets/images/talkito-adaptive-v6.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 14
+    },
+    "web": {
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#FFF8E8",
+          "image": "./assets/images/mascot-illustrated-v4.png",
+          "imageWidth": 128
+        }
+      ],
+      "expo-audio",
+      "expo-secure-store",
+      "expo-speech-recognition"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "appVariant": "development",
+      "router": {},
+      "eas": {
+        "projectId": "41fc4b74-4af8-4360-83da-f9be9dc22482"
+      }
+    },
+    "owner": "assuero"
+  }
+}

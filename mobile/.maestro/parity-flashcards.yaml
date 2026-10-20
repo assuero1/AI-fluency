@@ -1,0 +1,23 @@
+appId: com.talkito.mobile.development
+env:
+  QA_USER_EMAIL: ${QA_USER_EMAIL}
+  QA_USER_PASSWORD: ${QA_USER_PASSWORD}
+---
+- runFlow: login.yaml
+- tapOn: "Palavras"
+- extendedWaitUntil:
+    visible: "Treinar com cards"
+    timeout: 30000
+- tapOn: "Treinar com cards"
+- extendedWaitUntil:
+    visible: "Revisar palavras"
+    timeout: 30000
+- assertVisible: "Sessão personalizada"
+- assertVisible: "Montar treino"
+- runFlow:
+    when:
+      visible: "Continuar treino"
+    commands:
+      - assertVisible: "Reiniciar treino"
+      - assertVisible: "Abandonar"
+

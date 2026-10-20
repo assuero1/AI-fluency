@@ -1,0 +1,49 @@
+{
+  "old": {
+    "samples": 3,
+    "endMedianMs": 10711,
+    "endMs": [
+      17323,
+      10711,
+      8434
+    ],
+    "checks": {
+      "retriesIdempotent": true,
+      "sensesUnchanged": true,
+      "schedulesUnchanged": true,
+      "totalUses": 48
+    },
+    "candidateMs": [
+      5335,
+      6028,
+      5389
+    ]
+  },
+  "new": {
+    "samples": 3,
+    "endMedianMs": 6586,
+    "endMs": [
+      6883,
+      6586,
+      6481
+    ],
+    "checks": {
+      "retriesIdempotent": true,
+      "sensesUnchanged": true,
+      "schedulesUnchanged": true,
+      "totalUses": 96
+    },
+    "candidateMs": [
+      4231,
+      4104,
+      2550
+    ]
+  },
+  "endReductionPct": 38.5,
+  "limitations": [
+    "Single synthetic account,16known words,3runs per version, old runs before deployment and new runs after.",
+    "HTTP end includes durable usage/summary/feedback/achievements; excludes initial achievement baseline request, mobile navigation, summary GET and novel-word discovery.",
+    "No novel-word lexical AI is needed in this known-only scenario. Novel-word provider benchmark is separate.",
+    "Totals48old+48new=96; senses0and review_due_at unchanged; repeated ends/candidates do not add uses."
+  ]
+}

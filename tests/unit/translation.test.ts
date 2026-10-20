@@ -22,3 +22,16 @@ describe("translateToPortuguese", () => {
     expect(options.maxTokens).toBeGreaterThanOrEqual(120);
   });
 });
+
+describe('multilingual translations', () => {
+  it('partitions cache by destination and retains provider options', async () => {
+    const { translateText } = await import('../../lib/learning/translation');
+    createChatCompletion.mockResolvedValueOnce({ content: 'El banco.', tokensUsed: 4 }).mockResolvedValueOnce({ content: 'The bank.', tokensUsed: 4 });
+    expect(await translateText('La banque.', 'fr', 'es')).toMatchObject({ translation: 'El banco.', cached: false });
+    expect(await translateText('La banque.', 'fr', 'en')).toMatchObject({ translation: 'The bank.', cached: false });
+    expect(await translateText('La banque.', 'fr', 'es')).toMatchObject({ translation: 'El banco.', cached: true });
+    expect(createChatCompletion.mock.calls[0][0][0].content).toContain('espanhol');
+    expect(createChatCompletion.mock.calls[1][0][0].content).toContain('inglês');
+    expect(createChatCompletion.mock.calls[1][1]).toMatchObject({ temperature: 0, disableThinking: true });
+  });
+});

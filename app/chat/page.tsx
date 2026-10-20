@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { getConversationWithTutorStart } from "@/lib/learning/conversations";
 import { getLearningGate } from "@/lib/learning/access";
 import { redirect } from "next/navigation";
+import { getServerUi } from "@/components/server-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ type ChatPageProps = {
 };
 
 export default async function ChatPage({ searchParams }: ChatPageProps) {
+  const { t } = await getServerUi();
   const params = await searchParams;
   const gate = await getLearningGate();
   if (gate.gate === "login") redirect("/login");
@@ -28,11 +30,11 @@ export default async function ChatPage({ searchParams }: ChatPageProps) {
         <section className="section">
           <EmptyState
             talkitoIcon="listening-bubble"
-            title="Nenhuma conversa em andamento"
-            description="Escolha um tema ou inicie uma conversa livre para começar a praticar."
+            title={t('wu.chat.noActive')}
+            description={t('wu.chat.noActiveHint')}
           >
             <Link className="green-button" href="/">
-              Escolher um tema
+              {t('wu.summary.chooseTopic')}
             </Link>
           </EmptyState>
         </section>

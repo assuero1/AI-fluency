@@ -1,0 +1,17 @@
+appId: com.talkito.mobile.development
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Talkito"
+- tapOn:
+    id: "auth-email"
+- inputText: "${QA_USER_EMAIL}"
+- tapOn:
+    id: "auth-password"
+- inputText: "${QA_USER_PASSWORD}"
+- tapOn:
+    id: "auth-submit"
+- extendedWaitUntil:
+    visible: "Início"
+    timeout: 30000
+

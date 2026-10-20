@@ -1,23 +1,29 @@
+import { addContextualSenseAliases } from './flashcard-sense-aliases';
+import { assertNewLanguageContentCapability } from './language-context';
+import { projectSensesForNativeLanguage } from './sense-localizations';
+import type { NativeLanguageCode } from '@talkito/contracts';
+import { getLanguageRequest, resolveLanguageContext, sessionCreationFields, assertRequestSessionCompatibility, pedagogicalLanguageName, readSessionLanguageSnapshot } from './language-context';
 import "server-only";
+import { createHash } from "node:crypto";
 
 import { createChatCompletion } from "@/lib/ai/client";
 import { getTeableClient, TeableRecord } from "@/lib/supabase/client";
 import { getEnv } from "@/lib/env";
 import { LearningStateError } from "./access";
 import { WordFields, WordSenseFields } from "./conversations";
-import { getActiveLanguageProfile, getDailyNewCardsQuota, getSessionUser } from "./profile";
-import { evaluateAchievements } from "./achievements";
-import { awardQuestXpIfNew, awardXp, XP_AMOUNTS } from "./xp";
-import { buildDailyQuests, collectQuestInputs } from "./quests";
+import { getActiveLanguageProfile, getDailyNewCardsQuota, getSessionUser, type LanguageProfileFields } from "./profile";
 import { resolveTimeZone } from "./tz";
 import type { FlashcardPracticeResult } from "./flashcard-contracts";
-import { computeDailyQueue, countNewCardsIntroducedToday, selectDifficultWords, summarizeDailyQueue } from "./daily-queue";
-import { compareAnswerForCard, normalizeFlashcardAnswer } from "./flashcard-answer";
-import { isRatingCorrect, rebuildFlashcardQueue, inferRecallRating, resolveBinaryRating, resolveDifficultyRating } from "./flashcard-queue";
-import { calculateAdaptiveReview, previewSingleInterval, reviewToSenseFields, reviewToWordFields, type ReviewAttempt, type ReviewFields } from "./spaced-repetition";
+import { computeDailyQueue, countNewCardsIntroducedToday, isNewWord, selectDifficultWords, summarizeDailyQueue } from "./daily-queue";
+import { compareAnswerForCard } from "./flashcard-answer";
+import { isRatingCorrect, rebuildFlashcardQueue, resolveDifficultyRating } from "./flashcard-queue";
+import { calculateAdaptiveReview, previewSingleInterval, reviewToSenseFields, type ReviewAttempt, type ReviewFields } from "./spaced-repetition";
 import { chooseCardTypes, countPlannedTypes, type CardTypeFlags } from "./flashcard-type-selection";
 import { allowedFunctionWords, countLexicalWords, escapeRegExp, lexicalTokens, replaceTargetWithBlank, targetOccurrenceCount } from "./sentence-validation";
 import { aggregateSenseReviewToWordFields, listSensesByWordIds, resolveDueSenses } from "./word-senses";
+import { createTenantScopedOperationLock } from "./tenant-operation-lock";
+import { selectVerifiedReviewSenses } from "./verified-review-senses";
+import { assertVerifiedMeanings } from "./meaning-verification";
 import {
   flashcardCriteria,
   flashcardQueueKinds,
@@ -35,6 +41,10 @@ export type { Flashcard, FlashcardCriterion } from "./flashcard-contracts";
 export { allowedFunctionWords, countLexicalWords, escapeRegExp, lexicalTokens, replaceTargetWithBlank, targetOccurrenceCount };
 
 export type PracticeSessionFields = {
+  native_language_code?: import('@talkito/contracts').NativeLanguageCode;
+  target_language_code?: import('@talkito/contracts').TargetLanguageCode;
+  content_contract_version?: 1 | 2;
+  expected_language_settings_version?: number;
   Name?: string;
   user_id: string;
   language_profile_id: string;
@@ -143,11 +153,12 @@ type PracticeFocus = {
   completed?: boolean;
   completionId?: string;
   result?: StoredFlashcardResult;
+  effectsState?: "effects_pending" | "effects_completed";
   [key: string]: unknown;
 };
 
-const completionLocks = new Map<string, Promise<StoredFlashcardResult>>();
-const attemptLocks = new Map<string, Promise<PersistedAttempt>>();
+const completionLocks = createTenantScopedOperationLock<StoredFlashcardResult>();
+const attemptLocks = createTenantScopedOperationLock<PersistedAttempt>();
 
 type PersistedAttempt = ReturnType<typeof attemptRecordToAnswer> & { id: string };
 
@@ -217,8 +228,12 @@ export function validateFlashcardAnswers(cards: Flashcard[], answers: Array<{ ca
   return validated;
 }
 
-export async function createFlashcardPractice(input: { criterion?: unknown; count?: unknown; wordIds?: unknown; parentSessionId?: unknown; retrainMode?: unknown; queueKind?: unknown }) {
+export async function createFlashcardPractice(input: { criterion?: unknown; count?: unknown; wordIds?: unknown; parentSessionId?: unknown; retrainMode?: unknown; queueKind?: unknown; vocabularyModel?: "surface-v1" }, sourceSnapshot?: ReturnType<typeof readSessionLanguageSnapshot>) {
   const operationStartedAt = Date.now();
+  const aiUsage = { calls: 0, tokens: 0 };
+  const stages: Record<string, number> = {};
+  let stageStartedAt = operationStartedAt;
+  const finishStage = (name: string) => { const now = Date.now(); stages[name] = now - stageStartedAt; stageStartedAt = now; };
   if (!isFlashcardActiveRecallEnabled()) throw new LearningStateError("O treino de recuperação ativa ainda não está habilitado para este ambiente.", 503);
   const criterion = normalizeFlashcardCriterion(input.criterion);
   const requestedCount = normalizeFlashcardCount(input.count);
@@ -226,6 +241,11 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
   const user = await getSessionUser();
   const profile = await getActiveLanguageProfile(user);
   if (!profile) throw new LearningStateError("Configure um idioma antes de iniciar o treino.", 409);
+  const languageRequest = await getLanguageRequest();
+  const currentContext = resolveLanguageContext(languageRequest, user.fields, profile.fields);
+  const languageContext = sourceSnapshot ? { ...currentContext, nativeLanguageCode: sourceSnapshot.nativeLanguageCode, targetLanguageCode: sourceSnapshot.targetLanguageCode } : currentContext;
+  assertNewLanguageContentCapability(languageContext, user.fields);
+  finishStage("auth_profile_ms");
   const scopeFilters = [
     { field: "user_id", value: user.id },
     { field: "language_profile_id", value: profile.id }
@@ -234,7 +254,9 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
     client.listRecordsWhereAll<WordFields>("words", scopeFilters),
     client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters)
   ]);
+  finishStage("vocabulary_sessions_ms");
   const active = sessions.find((session) => session.fields.type === "flashcards" && (session.fields.status === "active" || session.fields.status === "preparing"));
+  if (active) await assertRequestSessionCompatibility(active.fields, profile.fields.language_code);
   if (active) throw new LearningStateError("Você já possui um treino ativo. Continue a sessão antes de iniciar outra.", 409);
   const scoped = allWords;
   const requestedWordIds = Array.isArray(input.wordIds) ? new Set(input.wordIds.filter((id): id is string => typeof id === "string")) : null;
@@ -247,6 +269,8 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
   let selected: typeof scoped;
   let newCardsIntroduced = 0;
   let dailyQuota: number | undefined;
+  let replacementCandidates: typeof scoped = [];
+  let availableNewSlots = 0;
   if (requestedWordIds?.size) {
     selected = scoped.filter((word) => requestedWordIds.has(word.id));
   } else if (queueKind === "daily") {
@@ -262,11 +286,16 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
     const wordsById = new Map(scoped.map((word) => [word.id, word]));
     selected = queue.sessionWordIds.map((id) => wordsById.get(id)!);
     newCardsIntroduced = selected.filter((word) => queue.newWordIds.includes(word.id)).length;
+    availableNewSlots = Math.max(0, dailyQuota - introducedToday);
+    const eligible = new Set([...queue.dueWordIds, ...scoped.filter(isNewWord).map(word => word.id)]);
+    replacementCandidates = selectFlashcardWords(scoped.filter(word => eligible.has(word.id)), criterion, scoped.length);
   } else if (queueKind === "difficult") {
     selected = selectDifficultWords(scoped);
+    replacementCandidates = selected;
     if (!selected.length) throw new LearningStateError("Nenhuma palavra difícil no momento. Continue a fila diária para encontrar novos desafios.", 409);
   } else {
     selected = selectFlashcardWords(scoped, criterion, requestedCount);
+    replacementCandidates = selectFlashcardWords(scoped, criterion, scoped.length);
   }
   if (selected.length < 1) throw new LearningStateError("Salve pelo menos uma palavra antes de iniciar este treino.", 409);
 
@@ -274,7 +303,33 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
   // not yet backfilled) get a synthetic sense from the word-level SRS cache and
   // keep today's behavior end-to-end: their cards carry no target_sense_id and
   // their reviews update the word directly.
-  const sensesByWord = await listSensesByWordIds(selected.map((word) => word.id));
+  const desiredCount = selected.length;
+  const triedIds = new Set(selected.map(word => word.id));
+  const approve = async (words: typeof selected) => {
+    const originals = await listSensesByWordIds(words.map(word => word.id));
+    const projected = await projectSensesForNativeLanguage({ userId: user.id, profileId: profile.id, words, sensesByWord: originals, nativeLanguageCode: languageContext.nativeLanguageCode, tolerateUnavailable: true });
+    return selectVerifiedReviewSenses(words, projected, profile.fields.language_code, languageContext.nativeLanguageCode);
+  };
+  const approved = await approve(selected);
+  selected = approved.words;
+  const sensesByWord = approved.sensesByWord;
+  // Replace excluded words without consuming quota or recording a failed answer.
+  for (let round = 0; !requestedWordIds?.size && selected.length < desiredCount && round < 3; round++) {
+    const newSelected = selected.filter(isNewWord).length;
+    const remaining = replacementCandidates.filter(word => !triedIds.has(word.id) && (queueKind !== "daily" || !isNewWord(word) || newSelected < availableNewSlots));
+    const next = remaining.slice(0, Math.min(15, desiredCount - selected.length));
+    if (!next.length) break;
+    next.forEach(word => triedIds.add(word.id));
+    const replacement = await approve(next);
+    for (const word of replacement.words) {
+      if (queueKind === "daily" && isNewWord(word) && selected.filter(isNewWord).length >= availableNewSlots) continue;
+      selected.push(word);
+      sensesByWord.set(word.id, replacement.sensesByWord.get(word.id)!);
+    }
+  }
+  newCardsIntroduced = queueKind === "daily" ? selected.filter(isNewWord).length : 0;
+  if (!selected.length) throw new LearningStateError("Estamos preparando suas palavras para revisão. Tente novamente em instantes.", 503);
+  finishStage("senses_ms");
   const desiredTypes = chooseCardTypes(
     resolveDueSenses(selected, sensesByWord).map(({ word, sense }) => ({ id: word.id, fields: { review_state: sense.fields.review_state } })),
     {
@@ -284,9 +339,33 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
     }
   );
   const plannedDistribution = countPlannedTypes(desiredTypes);
+  const language = profile.fields.language_name || profile.fields.language_code;
+  const level = profile.fields.level || "intermediário";
+  const resolvedSenses = resolveDueSenses(selected, sensesByWord);
+  const clozeTargets = resolvedSenses.filter((_, index) => desiredTypes[index] === "cloze");
+  const cacheKeys = new Map(clozeTargets.map(({ word, sense }) => [word.id, flashcardClozeCacheKey(word, sense, language, level, languageContext.nativeLanguageCode)]));
+  const cachedPhrases = new Map<string, GeneratedPhrase>();
+  try {
+    const cacheRows = await client.getFlashcardClozeCache(user.id, profile.id, [...cacheKeys.values()]);
+    for (const row of cacheRows) {
+      const target = clozeTargets.find(({ word }) => word.id === row.target_word_id);
+      if (!target || cacheKeys.get(target.word.id) !== row.cache_key) continue;
+      const valid = validateGeneratedPhrases([{
+        text: row.sentence, translation: row.translation,
+        word_ids: [target.word.id, ...(Array.isArray(row.supporting_word_ids) ? row.supporting_word_ids : [])]
+      }], clozeTargets.map(({ word }) => word));
+      const phrase = valid.phrases.get(target.word.id);
+      if (phrase) cachedPhrases.set(target.word.id, phrase);
+    }
+  } catch (error) {
+    console.warn("flashcard_cloze_cache_read_failed", { error_type: safeErrorType(error) });
+  }
+  const cacheMissWords = clozeTargets.map(({ word }) => word).filter((word) => !cachedPhrases.has(word.id));
+  finishStage("cloze_cache_ms");
 
   const now = new Date().toISOString();
   const session = await client.createRecord<PracticeSessionFields>("practiceSessions", {
+    ...sessionCreationFields(languageContext, sourceSnapshot?.contentContractVersion ?? (languageRequest.headers.get('X-Talkito-Learning-Contract') === '2' ? 2 : 1)),
     Name: `Flashcards · ${now.slice(0, 10)}`,
     user_id: user.id,
     language_profile_id: profile.id,
@@ -317,34 +396,64 @@ export async function createFlashcardPractice(input: { criterion?: unknown; coun
     created_at: now,
     updated_at: now
   });
+  finishStage("session_insert_ms");
   const deckSeed = crypto.randomUUID();
   let deck: Awaited<ReturnType<typeof buildDeck>>;
   let cards: Flashcard[];
   try {
     await client.createEvent(user.id, "flashcard_generation_started", { session_id: session.id, word_count: selected.length });
-    deck = await buildDeck(selected, profile.fields.language_name || profile.fields.language_code, profile.fields.level || "intermediário", deckSeed, desiredTypes, sensesByWord);
-    cards = [];
-    for (const [index, provisional] of deck.cards.entries()) {
-      const record = await client.createRecord<FlashcardFields>("flashcards", flashcardToRecord(provisional, session.id, user.id, index, now));
-      cards.push({ ...provisional, id: record.id, sessionId: session.id });
-    }
+    deck = await buildDeck(selected, language, level, deckSeed, desiredTypes, sensesByWord, aiUsage, cachedPhrases, languageContext.nativeLanguageCode, input.vocabularyModel);
+    finishStage("deck_ms");
+    const cardRecords = await client.createFlashcardRecords<FlashcardFields>(
+      deck.cards.map((provisional, index) => flashcardToRecord(provisional, session.id, user.id, index, now))
+    );
+    finishStage("cards_insert_ms");
+    if (cardRecords.length !== deck.cards.length) throw new Error("Flashcard batch insert returned an incomplete deck.");
+    const recordsByPosition = new Map(cardRecords.map((record) => [record.fields.initial_position, record]));
+    cards = deck.cards.map((provisional, index) => {
+      const record = recordsByPosition.get(index);
+      if (!record) throw new Error("Flashcard batch insert returned an invalid position.");
+      return { ...provisional, id: record.id, sessionId: session.id };
+    });
     await client.updateRecord<PracticeSessionFields>("practiceSessions", session.id, {
       status: "active",
       unique_card_count: cards.length,
       configuration_json: JSON.stringify({ distribution: deck.planned, deckSeed, adapted: deck.adapted }),
       updated_at: new Date().toISOString()
     });
-    await client.createEvent(user.id, "flashcard_generation_completed", { session_id: session.id, card_count: cards.length, duration_ms: Date.now() - operationStartedAt, fallback_used: deck.adapted, rejection_reasons: deck.rejectionReasons, fallbacks_by_type: deck.fallbacksByType });
+    finishStage("activation_ms");
+    await client.createEvent(user.id, "flashcard_generation_completed", { session_id: session.id, card_count: cards.length, duration_ms: Date.now() - operationStartedAt, stages, ai_calls: aiUsage.calls, ai_tokens: aiUsage.tokens, cloze_cache_hit: cachedPhrases.size, cloze_cache_miss: cacheMissWords.length, fallback_used: deck.adapted, rejection_reasons: deck.rejectionReasons, fallbacks_by_type: deck.fallbacksByType });
   } catch (error) {
     await client.updateRecord<PracticeSessionFields>("practiceSessions", session.id, { status: "failed", updated_at: new Date().toISOString() }).catch(() => undefined);
-    await client.createEvent(user.id, "flashcard_generation_failed", { session_id: session.id, duration_ms: Date.now() - operationStartedAt, error_type: safeErrorType(error) }).catch(() => undefined);
+    await client.createEvent(user.id, "flashcard_generation_failed", { session_id: session.id, duration_ms: Date.now() - operationStartedAt, stages, ai_calls: aiUsage.calls, ai_tokens: aiUsage.tokens, error_type: safeErrorType(error) }).catch(() => undefined);
     throw error;
   }
   await client.createEvent(user.id, "flashcard_practice_started", { session_id: session.id, criterion, word_count: selected.length, card_count: cards.length });
-  return { sessionId: session.id, cards, languageCode: profile.fields.language_code, languageName: profile.fields.language_name, selectedWordCount: selected.length, adapted: deck.adapted };
+  const cacheWarm = cacheMissWords.length ? async () => {
+    try {
+      const generated = await generatePhrases(cacheMissWords, language, level, undefined, languageContext.nativeLanguageCode);
+      const rows = cacheMissWords.flatMap((word) => {
+        const phrase = generated.phrases.get(word.id);
+        const key = cacheKeys.get(word.id);
+        const sense = resolvedSenses.find((item) => item.word.id === word.id)?.sense;
+        return phrase && key ? [{
+          user_id: user.id, language_profile_id: profile.id, native_language_code: languageContext.nativeLanguageCode, cache_key: key,
+          target_word_id: word.id, target_sense_id: sense?.id || null,
+          sentence: phrase.text, translation: phrase.translation,
+          supporting_word_ids: phrase.supportingWordIds,
+          expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+        }] : [];
+      });
+      await client.saveFlashcardClozeCache(rows);
+      console.info("flashcard_cloze_cache_warmed", { session_id: session.id, requested: cacheMissWords.length, saved: rows.length, rejection_reasons: generated.rejectionReasons });
+    } catch (error) {
+      console.warn("flashcard_cloze_cache_warm_failed", { session_id: session.id, error_type: safeErrorType(error) });
+    }
+  } : null;
+  return { ...readSessionLanguageSnapshot(session.fields, profile.fields.language_code), sessionId: session.id, cards, languageCode: profile.fields.language_code, languageName: profile.fields.language_name, selectedWordCount: selected.length, adapted: deck.adapted, cacheWarm };
 }
 
-export async function createFlashcardRetraining(sourceSessionId: string, mode: unknown) {
+export async function createFlashcardRetraining(sourceSessionId: string, mode: unknown, vocabularyModel?: "surface-v1") {
   // Retreinos reutilizam o deck misto por estágio; o modo filtra as palavras elegíveis.
   const retrainMode = mode === "wrong" || mode === "difficult" ? mode : null;
   if (!sourceSessionId.trim() || !retrainMode) throw new LearningStateError("Retreino inválido.", 422);
@@ -364,6 +473,7 @@ export async function createFlashcardRetraining(sourceSessionId: string, mode: u
   ]);
   const source = sessions.find((session) => session.id === sourceSessionId && session.fields.type === "flashcards" && session.fields.status === "completed");
   if (!source) throw new LearningStateError("Sessão concluída não encontrada.", 404);
+  const sourceSnapshot = await assertRequestSessionCompatibility(source.fields, profile.fields.language_code);
   const cards = cardRecords.filter((record) => record.fields.practice_session_id === source.id).map(flashcardRecordToCard);
   const attemptsByCard = new Map<string, FlashcardAnswer[]>();
   for (const record of attemptRecords.filter((item) => item.fields.practice_session_id === source.id).sort(compareAttemptRecords)) {
@@ -379,7 +489,7 @@ export async function createFlashcardRetraining(sourceSessionId: string, mode: u
   });
   const wordIds = [...new Set(selectedCards.flatMap((card) => [card.targetWordId, ...card.supportingWordIds]))];
   if (!wordIds.length) throw new LearningStateError("Não há palavras elegíveis para este retreino.", 409);
-  const training = await createFlashcardPractice({ criterion: source.fields.criterion, count: wordIds.length, wordIds, parentSessionId: source.id, retrainMode });
+  const training = await createFlashcardPractice({ criterion: source.fields.criterion, count: wordIds.length, wordIds, parentSessionId: source.id, retrainMode, vocabularyModel }, sourceSnapshot);
   await client.createEvent(user.id, "flashcard_retraining_started", { session_id: training.sessionId, parent_session_id: source.id, mode: retrainMode, word_count: wordIds.length });
   return training;
 }
@@ -397,6 +507,7 @@ export async function getActiveFlashcardPractice() {
     .filter((item) => item.fields.type === "flashcards" && item.fields.status === "active")
     .sort((a, b) => dateValue(b.fields.started_at || b.fields.created_at) - dateValue(a.fields.started_at || a.fields.created_at))[0];
   if (!session) return null;
+  const snapshot = await assertRequestSessionCompatibility(session.fields, profile.fields.language_code);
   const [cardRecords, attemptRecords] = await Promise.all([
     client.listRecordsWhere<FlashcardFields>("flashcards", "user_id", user.id),
     client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "user_id", user.id)
@@ -404,9 +515,11 @@ export async function getActiveFlashcardPractice() {
   const cards = cardRecords.filter((record) => record.fields.practice_session_id === session.id).sort((a, b) => a.fields.initial_position - b.fields.initial_position).map(flashcardRecordToCard);
   const attempts = attemptRecords.filter((record) => record.fields.practice_session_id === session.id && !record.fields.undone_at).sort(compareAttemptRecords).map((record) => ({ id: record.id, ...attemptRecordToAnswer(record) }));
   if (!cards.length) throw new LearningStateError("A sessão ativa não possui cards persistidos.", 409);
+  await assertReviewCardMeanings(cards, session.fields.language_code || profile.fields.language_code, snapshot.nativeLanguageCode);
   const rebuilt = rebuildFlashcardQueue(cards, attempts);
   await client.createEvent(user.id, "flashcard_practice_resumed", { session_id: session.id, persisted_attempt_count: attempts.length });
   return {
+    ...snapshot,
     sessionId: session.id,
     cards,
     attempts,
@@ -415,6 +528,7 @@ export async function getActiveFlashcardPractice() {
     languageCode: session.fields.language_code || profile.fields.language_code,
     languageName: profile.fields.language_name,
     adapted: parseJson(session.fields.configuration_json).adapted === true,
+    effectsState: parseFocus(session.fields.focus).effectsState,
     startedAt: session.fields.started_at || session.fields.created_at
   };
 }
@@ -445,6 +559,24 @@ export async function abandonFlashcardPractice(sessionId: string) {
   const user = await getSessionUser();
   const profile = await getActiveLanguageProfile(user);
   if (!profile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
+  await assertOwnedFlashcardSnapshot(sessionId, user.id, profile);
+  const operationId = `abandon-${crypto.randomUUID()}`;
+  const claim = await client.claimFlashcardSessionOperation({ sessionId, profileId: profile.id, operationId, kind: "abandon" });
+  if (claim.status === "busy") throw new LearningStateError("Outra alteração desta sessão ainda está em andamento.", 409);
+  if (claim.status !== "claimed") throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
+  try {
+    return await abandonFlashcardPracticeUnlocked(sessionId);
+  } finally {
+    await client.releaseFlashcardSessionOperation({ sessionId, profileId: profile.id, operationId }).catch(() => undefined);
+  }
+}
+
+async function abandonFlashcardPracticeUnlocked(sessionId: string) {
+  if (!sessionId.trim()) throw new LearningStateError("Informe a sessão de treino.", 422);
+  const client = getTeableClient();
+  const user = await getSessionUser();
+  const profile = await getActiveLanguageProfile(user);
+  if (!profile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
   const sessions = await client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", [
     { field: "user_id", value: user.id },
     { field: "language_profile_id", value: profile.id }
@@ -466,156 +598,61 @@ export async function persistFlashcardAttempt(input: { sessionId?: unknown; clie
   const sessionId = typeof input.sessionId === "string" ? input.sessionId : "";
   const clientAttemptId = typeof input.clientAttemptId === "string" ? input.clientAttemptId : "";
   if (!sessionId || !isClientOperationId(clientAttemptId)) throw new LearningStateError("Identificador da tentativa inválido.", 422);
-  const cardId = typeof input.cardId === "string" ? input.cardId : "";
-  const presentationNumber = Number(input.presentationNumber);
-  const lockKey = `${sessionId}:${cardId}:${presentationNumber}`;
-  const pending = attemptLocks.get(lockKey);
-  if (pending) {
-    const existing = await pending;
-    if (existing.clientAttemptId === clientAttemptId) return existing;
-    throw new LearningStateError("Esta apresentação já está sendo salva por outra tentativa.", 409);
-  }
-  const operation = persistFlashcardAttemptUnlocked(sessionId, clientAttemptId, input);
-  attemptLocks.set(lockKey, operation);
-  try { return await operation; } finally { attemptLocks.delete(lockKey); }
+  const authenticatedUser = await getSessionUser();
+  const authenticatedProfile = await getActiveLanguageProfile(authenticatedUser);
+  if (!authenticatedProfile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
+  const snapshot = await assertOwnedFlashcardSnapshot(sessionId, authenticatedUser.id, authenticatedProfile);
+  const cards = await getTeableClient().listRecordsWhere<FlashcardFields>("flashcards", "user_id", authenticatedUser.id);
+  const card = cards.find(record => record.id === input.cardId && record.fields.practice_session_id === sessionId);
+  if (!card) throw new LearningStateError("Card não encontrado nesta sessão.", 404);
+  await assertReviewCardMeanings([flashcardRecordToCard(card)], authenticatedProfile.fields.language_code, snapshot.nativeLanguageCode);
+  const lockKey = `${authenticatedUser.id}:${authenticatedProfile.id}:${sessionId}:attempt:${clientAttemptId}`;
+  return attemptLocks.run(lockKey, async () => {
+    const client = getTeableClient();
+    const claim = await client.claimFlashcardSessionOperation({ sessionId, profileId: authenticatedProfile.id, operationId: clientAttemptId, kind: "attempt" });
+    if (claim.status === "busy") throw new LearningStateError("Outra alteração desta sessão ainda está em andamento.", 409);
+    if (claim.status !== "claimed") throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
+    try {
+      return await persistFlashcardAttemptUnlocked(sessionId, clientAttemptId, input);
+    } finally {
+      await client.releaseFlashcardSessionOperation({ sessionId, profileId: authenticatedProfile.id, operationId: clientAttemptId }).catch(() => undefined);
+    }
+  });
 }
 
 async function persistFlashcardAttemptUnlocked(sessionId: string, clientAttemptId: string, input: { cardId?: unknown; presentationNumber?: unknown; userAnswer?: unknown; rating?: unknown; remembered?: unknown; difficulty?: unknown; forgot?: unknown; usedSpeech?: unknown; responseTimeMs?: unknown; audioReplayCount?: unknown; usedSlowAudio?: unknown; audioFailed?: unknown }) {
-  const operationStartedAt = Date.now();
   const client = getTeableClient();
   const user = await getSessionUser();
   const profile = await getActiveLanguageProfile(user);
   if (!profile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
-  const scopeFilters = [
-    { field: "user_id", value: user.id },
-    { field: "language_profile_id", value: profile.id }
-  ];
-  const [sessions, cardRecords, attemptRecords, words] = await Promise.all([
-    client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters),
-    client.listRecordsWhere<FlashcardFields>("flashcards", "user_id", user.id),
-    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "user_id", user.id),
-    client.listRecordsWhereAll<WordFields>("words", scopeFilters)
-  ]);
-  const session = sessions.find((item) => item.id === sessionId && item.fields.type === "flashcards" && item.fields.status === "active");
-  if (!session) throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
-  const existing = attemptRecords.find((record) => record.fields.practice_session_id === sessionId && record.fields.client_attempt_id === clientAttemptId);
-  if (existing) {
-    await client.createEvent(user.id, "flashcard_duplicate_attempt_prevented", { session_id: sessionId, flashcard_id: existing.fields.flashcard_id, presentation_number: existing.fields.presentation_number });
-    return { id: existing.id, ...attemptRecordToAnswer(existing) };
-  }
-  const cards = cardRecords.filter((record) => record.fields.practice_session_id === sessionId).sort((a, b) => a.fields.initial_position - b.fields.initial_position).map(flashcardRecordToCard);
-  const priorAttempts = attemptRecords.filter((record) => record.fields.practice_session_id === sessionId && !record.fields.undone_at).sort(compareAttemptRecords).map(attemptRecordToAnswer);
-  const rebuilt = rebuildFlashcardQueue(cards, priorAttempts);
-  const current = rebuilt.currentItem;
   const cardId = typeof input.cardId === "string" ? input.cardId : "";
   const presentationNumber = Number(input.presentationNumber);
-  if (!current || current.cardId !== cardId || current.presentationNumber !== presentationNumber) {
-    await client.createEvent(user.id, "flashcard_session_inconsistency", { session_id: sessionId, reason: "unexpected_queue_item", presentation_number: presentationNumber });
-    throw new LearningStateError("A tentativa não corresponde ao próximo item da fila.", 409);
-  }
-  const card = cards.find((candidate) => candidate.id === cardId)!;
-  const forgot = input.forgot === true;
   if (typeof input.userAnswer === "string" && input.userAnswer.length > 300) throw new LearningStateError("A resposta deve ter no máximo 300 caracteres.", 422);
   const userAnswer = typeof input.userAnswer === "string" ? input.userAnswer.trim() : "";
-  if (!forgot && !userAnswer) throw new LearningStateError("Informe uma resposta ou marque que não lembra.", 422);
-  const matchResult = forgot ? "incorrect" as const : compareAnswerForCard(card, userAnswer);
+  if (input.forgot !== true && !userAnswer) throw new LearningStateError("Informe uma resposta ou marque que não lembra.", 422);
   const responseTimeMs = Math.max(0, Math.min(300_000, Math.round(Number(input.responseTimeMs) || 0)));
-  const inferredRating = inferRecallRating({ match: matchResult, forgot, responseTimeMs, cardType: card.type });
-  const rating = isFlashcardDifficulty(input.difficulty)
-    ? resolveDifficultyRating({ difficulty: input.difficulty, match: matchResult, forgot, responseTimeMs, cardType: card.type })
-    : typeof input.remembered === "boolean"
-      ? resolveBinaryRating({ remembered: input.remembered, match: matchResult, forgot, responseTimeMs, cardType: card.type })
-      : isRecallRating(input.rating) ? input.rating
-      : forgot || matchResult === "incorrect" || matchResult === "unknown" ? "forgot" : inferredRating;
-  const now = new Date().toISOString();
-  const record = await client.createRecord<FlashcardAttemptFields>("flashcardAttempts", {
-    user_id: user.id,
-    practice_session_id: sessionId,
-    flashcard_id: card.id,
-    word_id: card.targetWordId,
-    // Blank on legacy word-level attempts.
-    sense_id: card.targetSenseId ?? "",
-    presentation_number: presentationNumber,
-    client_attempt_id: clientAttemptId,
-    user_answer: userAnswer,
-    normalized_answer: normalizeFlashcardAnswer(userAnswer),
-    match_result: matchResult,
-    suggested_rating: inferredRating,
-    final_rating: rating,
-    was_correct: isRatingCorrect(rating),
-    response_time_ms: responseTimeMs,
-    used_speech: input.usedSpeech === true,
-    audio_replay_count: Math.max(0, Math.min(30, Math.round(Number(input.audioReplayCount) || 0))),
-    used_slow_audio: input.usedSlowAudio === true,
-    answered_after_audio_replay: Number(input.audioReplayCount) > 0,
-    audio_failed: input.audioFailed === true,
-    created_at: now
+  const recorded = await client.recordFlashcardAttemptDurably<FlashcardAttemptFields>({
+    sessionId,
+    profileId: profile.id,
+    clientAttemptId,
+    cardId,
+    presentationNumber,
+    userAnswer,
+    rating: isRecallRating(input.rating) ? input.rating : undefined,
+    difficulty: isFlashcardDifficulty(input.difficulty) ? input.difficulty : undefined,
+    remembered: typeof input.remembered === "boolean" ? input.remembered : undefined,
+    forgot: input.forgot === true,
+    usedSpeech: input.usedSpeech === true,
+    responseTimeMs,
+    audioReplayCount: Math.max(0, Math.min(30, Math.round(Number(input.audioReplayCount) || 0))),
+    usedSlowAudio: input.usedSlowAudio === true,
+    audioFailed: input.audioFailed === true,
   });
-  await client.createEvent(user.id, "flashcard_attempt_evaluated", { session_id: sessionId, flashcard_id: card.id, presentation_number: presentationNumber, rating, match_result: matchResult, used_speech: input.usedSpeech === true, audio_replay_count: Math.max(0, Math.min(30, Math.round(Number(input.audioReplayCount) || 0))), audio_failed: input.audioFailed === true, evaluation_latency_ms: Date.now() - operationStartedAt });
-  if (input.audioFailed === true) await client.createEvent(user.id, "flashcard_audio_fallback_activated", { session_id: sessionId, flashcard_id: card.id });
-  await client.updateRecord<PracticeSessionFields>("practiceSessions", sessionId, { presentation_count: priorAttempts.length + 1, updated_at: now });
-  const attemptWordIds = [card.targetWordId, ...card.supportingWordIds];
-  const reviewableWords = words.filter((item) => attemptWordIds.includes(item.id));
-  if (reviewableWords.length && !(card.type === "listening" && input.audioFailed === true)) {
-    // A card frozen with target_sense_id reviews that sense (and re-aggregates the
-    // word cache); legacy cards without it keep updating the word directly.
-    const sensesByWord = card.targetSenseId ? await listSensesByWordIds(attemptWordIds) : new Map<string, TeableRecord<WordSenseFields>[]>();
-    const reviewSnapshot: Record<string, Record<string, unknown>> = Object.fromEntries(reviewableWords.map((word) => [word.id, {
-      familiarity_score: word.fields.familiarity_score ?? null,
-      review_due_at: word.fields.review_due_at ?? null,
-      review_interval_days: word.fields.review_interval_days ?? null,
-      review_ease: word.fields.review_ease ?? null,
-      review_streak: word.fields.review_streak ?? null,
-      lapse_count: word.fields.lapse_count ?? null,
-      learning_step: word.fields.learning_step ?? null,
-      last_reviewed_at: word.fields.last_reviewed_at ?? null,
-      last_rating: word.fields.last_rating ?? null,
-      average_response_time_ms: word.fields.average_response_time_ms ?? null,
-      review_state: word.fields.review_state ?? null,
-      review_version: word.fields.review_version ?? null,
-      leech_flagged_at: word.fields.leech_flagged_at ?? null
-    }]));
-    try {
-      let resultingState = "";
-      for (const word of reviewableWords) {
-        const sense = word.id === card.targetWordId && card.targetSenseId
-          ? (sensesByWord.get(word.id) ?? []).find((item) => item.id === card.targetSenseId)
-          : undefined;
-        if (sense) {
-          // Snapshot the sense (key `sense:{id}`) before applying, so undo can
-          // restore sense and word consistently.
-          reviewSnapshot[`sense:${sense.id}`] = {
-            review_due_at: sense.fields.review_due_at ?? null,
-            review_interval_days: sense.fields.review_interval_days ?? null,
-            review_ease: sense.fields.review_ease ?? null,
-            review_streak: sense.fields.review_streak ?? null,
-            lapse_count: sense.fields.lapse_count ?? null,
-            learning_step: sense.fields.learning_step ?? null,
-            last_reviewed_at: sense.fields.last_reviewed_at ?? null,
-            last_rating: sense.fields.last_rating ?? null,
-            average_response_time_ms: sense.fields.average_response_time_ms ?? null,
-            review_state: sense.fields.review_state ?? null,
-            review_version: sense.fields.review_version ?? null,
-            leech_flagged_at: sense.fields.leech_flagged_at ?? null
-          };
-          const review = await applyReviewToSense(client, word, sense, [{ rating, responseTimeMs, cardType: card.type }], new Date(now), resolveTimeZone(user.fields.timezone));
-          resultingState = review.reviewState;
-        } else {
-          const review = calculateAdaptiveReview(word.fields, [{ rating, responseTimeMs, cardType: card.type }], new Date(now), resolveTimeZone(user.fields.timezone), word.id);
-          await client.updateRecord<WordFields>("words", word.id, reviewToWordFields(review));
-          if (word.id === card.targetWordId) resultingState = review.reviewState;
-        }
-      }
-      await client.updateRecord<FlashcardAttemptFields>("flashcardAttempts", record.id, { review_applied: true, resulting_review_state: resultingState, review_snapshot: JSON.stringify(reviewSnapshot) });
-    } catch (error) {
-      try {
-        await client.createEvent(user.id, "flashcard_incremental_review_failed", { session_id: sessionId, flashcard_id: card.id, message: error instanceof Error ? error.message : "unknown" });
-      } catch {
-        // A gravação incremental nunca deve falhar a tentativa, nem quando a telemetria também falha.
-      }
-    }
-  }
-  return { id: record.id, ...attemptRecordToAnswer(record) };
+  if (recorded.status === "not_found") throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
+  if (recorded.status === "busy") throw new LearningStateError("Outra alteração desta sessão ainda está em andamento.", 409);
+  if (recorded.status === "queue_conflict") throw new LearningStateError("A tentativa não corresponde ao próximo item da fila.", 409);
+  if (recorded.status !== "recorded" || !recorded.attempt) throw new LearningStateError("Tentativa inválida.", 422);
+  return { id: recorded.attempt.id, ...attemptRecordToAnswer(recorded.attempt) };
 }
 
 // Applies the review to the card's target sense, then re-aggregates the word-level
@@ -662,6 +699,7 @@ export async function previewFlashcardAttemptIntervals(input: { sessionId?: unkn
   ]);
   const session = sessions.find((item) => item.id === sessionId && item.fields.type === "flashcards" && item.fields.status === "active");
   if (!session) throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
+  await assertRequestSessionCompatibility(session.fields, profile.fields.language_code);
   const cards = cardRecords.filter((record) => record.fields.practice_session_id === sessionId).sort((a, b) => a.fields.initial_position - b.fields.initial_position).map(flashcardRecordToCard);
   const priorAttempts = attemptRecords.filter((record) => record.fields.practice_session_id === sessionId && !record.fields.undone_at).sort(compareAttemptRecords).map(attemptRecordToAnswer);
   const current = rebuildFlashcardQueue(cards, priorAttempts).currentItem;
@@ -703,188 +741,62 @@ export async function undoFlashcardAttempt(sessionId: string) {
   const user = await getSessionUser();
   const profile = await getActiveLanguageProfile(user);
   if (!profile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
-  const scopeFilters = [
-    { field: "user_id", value: user.id },
-    { field: "language_profile_id", value: profile.id }
-  ];
-  const [sessions, attemptRecords, words] = await Promise.all([
-    client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters),
-    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "user_id", user.id),
-    client.listRecordsWhereAll<WordFields>("words", scopeFilters)
-  ]);
-  const session = sessions.find((item) => item.id === sessionId && item.fields.type === "flashcards" && item.fields.status === "active");
-  if (!session) throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
-  const liveAttempts = attemptRecords.filter((record) => record.fields.practice_session_id === session.id && !record.fields.undone_at).sort(compareAttemptRecords);
-  const last = liveAttempts.at(-1);
-  if (!last) throw new LearningStateError("Não há avaliação para desfazer.", 409);
-  const snapshot = parseJson(last.fields.review_snapshot ?? "") as Record<string, Record<string, unknown>>;
-  for (const [wordId, fields] of Object.entries(snapshot)) {
-    if (wordId.startsWith("sense:")) continue;
-    const word = words.find((item) => item.id === wordId);
-    if (word) await client.updateRecord<WordFields>("words", wordId, fields as Partial<WordFields>);
+  await assertOwnedFlashcardSnapshot(sessionId, user.id, profile);
+  const operationId = `undo-${crypto.randomUUID()}`;
+  const claim = await client.claimFlashcardSessionOperation({ sessionId, profileId: profile.id, operationId, kind: "undo" });
+  if (claim.status === "busy") throw new LearningStateError("Outra alteração desta sessão ainda está em andamento.", 409);
+  if (claim.status !== "claimed") throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
+  try {
+    const undone = await client.undoFlashcardAttemptDurably({ sessionId, profileId: profile.id, operationId });
+    if (undone.status === "nothing_to_undo") throw new LearningStateError("Não há avaliação para desfazer.", 409);
+    if (undone.status === "busy") throw new LearningStateError("Outra alteração desta sessão ainda está em andamento.", 409);
+    if (undone.status !== "undone" || !undone.cardId || !undone.presentationNumber) throw new LearningStateError("Sessão ativa de treino não encontrada.", 404);
+    return { cardId: undone.cardId, presentationNumber: undone.presentationNumber };
+  } finally {
+    await client.releaseFlashcardSessionOperation({ sessionId, profileId: profile.id, operationId }).catch(() => undefined);
   }
-  // Sense entries (key `sense:{id}`, written by sense-frozen cards) restore the
-  // per-sense SRS fields, keeping sense and word consistent with the pre-attempt
-  // state. Legacy snapshots have no sense entries and restore words only.
-  const senseEntries = Object.entries(snapshot).filter(([key]) => key.startsWith("sense:"));
-  if (senseEntries.length) {
-    const scopedWordIds = words.map((item) => item.id);
-    const knownSenseIds = new Set([...(await listSensesByWordIds(scopedWordIds)).values()].flat().map((sense) => sense.id));
-    for (const [key, fields] of senseEntries) {
-      const senseId = key.slice("sense:".length);
-      if (knownSenseIds.has(senseId)) await client.updateRecord<WordSenseFields>("wordSenses", senseId, fields as Partial<WordSenseFields>);
-    }
-  }
-  const now = new Date().toISOString();
-  await client.updateRecord<FlashcardAttemptFields>("flashcardAttempts", last.id, { undone_at: now, review_applied: false });
-  await client.updateRecord<PracticeSessionFields>("practiceSessions", session.id, { presentation_count: liveAttempts.length - 1, updated_at: now });
-  await client.createEvent(user.id, "flashcard_attempt_undone", { session_id: session.id, flashcard_id: last.fields.flashcard_id, presentation_number: last.fields.presentation_number });
-  return { cardId: last.fields.flashcard_id, presentationNumber: last.fields.presentation_number };
 }
 
 export async function completeFlashcardPractice(sessionId: string, clientCompletionId: string, answers: Array<{ cardId?: unknown; presentationNumber?: unknown; userAnswer?: unknown; rating?: unknown; forgot?: unknown; usedSpeech?: unknown; responseTimeMs?: unknown }>) {
   if (!sessionId.trim()) throw new LearningStateError("Informe a sessão de treino.", 422);
   if (!isClientOperationId(clientCompletionId)) throw new LearningStateError("Identificador de conclusão inválido.", 422);
-  const pending = completionLocks.get(sessionId);
-  if (pending) return pending;
-  const operation = completeFlashcardPracticeUnlocked(sessionId, clientCompletionId, answers);
-  completionLocks.set(sessionId, operation);
-  try { return await operation; } finally { completionLocks.delete(sessionId); }
+  const authenticatedUser = await getSessionUser();
+  const authenticatedProfile = await getActiveLanguageProfile(authenticatedUser);
+  if (!authenticatedProfile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
+  await assertOwnedFlashcardSnapshot(sessionId, authenticatedUser.id, authenticatedProfile);
+  const lockKey = `${authenticatedUser.id}:${authenticatedProfile.id}:${sessionId}:complete:${clientCompletionId}`;
+  void answers; // Payload legado continua aceito; a RPC usa apenas tentativas persistidas.
+  return completionLocks.run(lockKey, () => completeFlashcardPracticeUnlocked(sessionId, clientCompletionId, authenticatedProfile.id));
 }
 
-async function completeFlashcardPracticeUnlocked(sessionId: string, clientCompletionId: string, answers: Array<{ cardId?: unknown; presentationNumber?: unknown; userAnswer?: unknown; rating?: unknown; forgot?: unknown; usedSpeech?: unknown; responseTimeMs?: unknown }>) {
-  const client = getTeableClient();
-  const user = await getSessionUser();
-  const profile = await getActiveLanguageProfile(user);
-  if (!profile) throw new LearningStateError("Perfil de idioma não encontrado.", 409);
-  const scopeFilters = [
-    { field: "user_id", value: user.id },
-    { field: "language_profile_id", value: profile.id }
-  ];
-  const [sessions, words, cardRecords, attemptRecords] = await Promise.all([
-    client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters),
-    client.listRecordsWhereAll<WordFields>("words", scopeFilters),
-    client.listRecordsWhere<FlashcardFields>("flashcards", "user_id", user.id),
-    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "user_id", user.id)
-  ]);
-  const session = sessions.find((item) => item.id === sessionId && item.fields.type === "flashcards");
-  if (!session) throw new LearningStateError("Sessão de treino não encontrada.", 404);
-  const focus = parseFocus(session.fields.focus);
-  if (focus.completed || session.fields.status === "completed") {
-    if (focus.completionId === clientCompletionId && focus.result) return focus.result;
-    await client.createEvent(user.id, "flashcard_duplicate_completion_blocked", { session_id: session.id });
-    throw new LearningStateError("Este treino já foi contabilizado.", 409);
-  }
-  const persistedCards = cardRecords.filter((record) => record.fields.practice_session_id === session.id).sort((a, b) => a.fields.initial_position - b.fields.initial_position).map(flashcardRecordToCard);
-  const cards = persistedCards.length ? persistedCards : focus.cards ?? [];
-  if (!cards.length) throw new LearningStateError("Esta sessão não possui um baralho verificável. Inicie um novo treino.", 409);
-  const persistedAttempts = attemptRecords.filter((record) => record.fields.practice_session_id === session.id && !record.fields.undone_at).sort(compareAttemptRecords).map(attemptRecordToAnswer);
-  const validatedAnswers = persistedAttempts.length
-    ? persistedAttempts.map((answer) => ({ ...answer, wordIds: [cards.find((card) => card.id === answer.cardId)!.targetWordId, ...cards.find((card) => card.id === answer.cardId)!.supportingWordIds] }))
-    : validateFlashcardAnswers(cards, answers.slice(0, 91));
-  const pendingReviewAnswers = persistedAttempts.length
-    ? validatedAnswers.filter((answer) => !("reviewApplied" in answer && answer.reviewApplied))
-    : validatedAnswers;
-  const rebuilt = rebuildFlashcardQueue(cards, validatedAnswers);
-  if (rebuilt.currentItem) throw new LearningStateError("Ainda existem cards pendentes nesta sessão.", 409);
-  const results = new Map<string, { correct: number; wrong: number }>();
-  const reviewAttemptsByWord = new Map<string, ReviewAttempt[]>();
-  for (const answer of validatedAnswers) {
-    const card = cards.find((item) => item.id === answer.cardId);
-    if (card?.type === "listening" && "audioFailed" in answer && answer.audioFailed) continue;
-    for (const id of answer.wordIds) {
-      const current = results.get(id) ?? { correct: 0, wrong: 0 };
-      if (isRatingCorrect(answer.rating)) current.correct += 1;
-      else current.wrong += 1;
-      results.set(id, current);
-    }
-  }
-  for (const answer of pendingReviewAnswers) {
-    const card = cards.find((item) => item.id === answer.cardId);
-    if (card?.type === "listening" && "audioFailed" in answer && answer.audioFailed) continue;
-    for (const id of answer.wordIds) {
-      reviewAttemptsByWord.set(id, [...(reviewAttemptsByWord.get(id) ?? []), {
-        rating: answer.rating,
-        responseTimeMs: answer.responseTimeMs,
-        cardType: card?.type
-      }]);
-    }
-  }
-  const now = new Date();
-  // Words exercised via a sense-frozen card apply their pending attempts to that
-  // sense (then re-aggregate the word cache); words without a sense card in this
-  // session — including all cards of legacy sessions — keep the word-level path.
-  const senseIdByWordId = new Map<string, string>();
-  for (const deckCard of cards) {
-    if (deckCard.targetSenseId) senseIdByWordId.set(deckCard.targetWordId, deckCard.targetSenseId);
-  }
-  const sensesByWord = senseIdByWordId.size ? await listSensesByWordIds([...senseIdByWordId.keys()]) : new Map<string, TeableRecord<WordSenseFields>[]>();
-  for (const wordId of reviewAttemptsByWord.keys()) {
-    const word = words.find((item) => item.id === wordId);
-    if (!word) continue;
-    const wordAttempts = reviewAttemptsByWord.get(wordId) ?? [];
-    const senseId = senseIdByWordId.get(wordId);
-    const sense = senseId ? (sensesByWord.get(wordId) ?? []).find((item) => item.id === senseId) : undefined;
-    if (sense) {
-      await applyReviewToSense(client, word, sense, wordAttempts, now, resolveTimeZone(user.fields.timezone));
-    } else {
-      const review = calculateAdaptiveReview(word.fields, wordAttempts, now, resolveTimeZone(user.fields.timezone), word.id);
-      await client.updateRecord<WordFields>("words", word.id, reviewToWordFields(review));
-    }
-  }
-  const attemptsByCard = new Map<string, typeof validatedAnswers>();
-  for (const answer of validatedAnswers) attemptsByCard.set(answer.cardId, [...(attemptsByCard.get(answer.cardId) ?? []), answer]);
-  const finalAttempts = [...attemptsByCard.values()].map((attempts) => attempts.at(-1)!);
-  const correctCards = finalAttempts.filter((answer) => isRatingCorrect(answer.rating)).length;
-  const uniqueCardCount = cardsCount(cards);
-  const presentationCount = validatedAnswers.length;
-  const firstAttemptCorrect = validatedAnswers.filter((answer) => answer.presentationNumber === 1 && isRatingCorrect(answer.rating)).length;
-  const recoveredCards = [...attemptsByCard.values()].filter((attempts) => !isRatingCorrect(attempts[0].rating) && isRatingCorrect(attempts.at(-1)!.rating)).length;
-  const score = uniqueCardCount ? Math.round((correctCards / uniqueCardCount) * 100) : 0;
-  const durationSeconds = Math.max(0, Math.round((now.getTime() - dateValue(session.fields.started_at || session.fields.created_at)) / 1000));
-  const accuracyFor = (types: Flashcard["type"][]) => {
-    const scoped = finalAttempts.filter((answer) => types.includes(cards.find((card) => card.id === answer.cardId)?.type ?? "target_to_native"));
-    return scoped.length ? Math.round((scoped.filter((answer) => isRatingCorrect(answer.rating)).length / scoped.length) * 100) : null;
-  };
-  const firstAttemptAccuracy = uniqueCardCount ? Math.round((firstAttemptCorrect / uniqueCardCount) * 100) : 0;
-  const averageResponseTimeMs = presentationCount ? Math.round(validatedAnswers.reduce((sum, answer) => sum + answer.responseTimeMs, 0) / presentationCount) : 0;
-  const difficultWords = [...results.keys()].filter((wordId) => words.find((word) => word.id === wordId)?.fields.review_state === "difficult").length;
-  const slowWords = new Set(validatedAnswers.filter((answer) => answer.responseTimeMs >= 8_000).flatMap((answer) => answer.wordIds)).size;
-  const result: FlashcardPracticeResult = { score, correctCards, wrongCards: uniqueCardCount - correctCards, totalCards: uniqueCardCount, reviewedWords: results.size, uniqueCardCount, presentationCount, firstAttemptCorrect, recoveredCards, firstAttemptAccuracy, eventualRecallAccuracy: score, productionAccuracy: accuracyFor(["native_to_target", "cloze"]), comprehensionAccuracy: accuracyFor(["target_to_native"]), listeningAccuracy: accuracyFor(["listening"]), averageResponseTimeMs, durationSeconds, difficultWords, slowWords };
-  // Conquistas + XP: best-effort, avaliados ANTES de persistir o focus (o
-  // retry idempotente reconstrói o resultado do que foi persistido e não
-  // re-executa este trecho).
-  result.achievementsUnlocked = await evaluateAchievements(user.id, { bestFlashcardScore: Math.round(score) }).catch(() => []);
-  try {
-    const questInputs = await collectQuestInputs(user.id, profile.id, resolveTimeZone(user.fields.timezone), getDailyNewCardsQuota(user));
-    await awardQuestXpIfNew(user.id, questInputs.dayStamp, buildDailyQuests(questInputs));
-    await awardXp(user.id, XP_AMOUNTS.flashcards, "flashcards", `flashcards:${sessionId}`);
-  } catch { /* XP é best-effort */ }
-  await client.createEvent(user.id, "flashcard_practice_completed", {
-    session_id: session.id, correct_cards: correctCards, total_cards: uniqueCardCount, presentation_count: presentationCount, score,
-    strong_word_ids: [...results].filter(([, value]) => value.correct > value.wrong).map(([id]) => id),
-    weak_word_ids: [...results].filter(([, value]) => value.wrong >= value.correct).map(([id]) => id)
+async function completeFlashcardPracticeUnlocked(sessionId: string, clientCompletionId: string, profileId: string) {
+  const startedAt = Date.now();
+  const completed = await getTeableClient().completeFlashcardPracticeDurably<FlashcardPracticeResult>({
+    sessionId,
+    profileId,
+    clientCompletionId,
   });
-  const endedAt = new Date();
-  await client.updateRecord<PracticeSessionFields>("practiceSessions", session.id, {
-    focus: JSON.stringify({ ...focus, cards: undefined, completed: true, completionId: clientCompletionId, score, result, completedAt: endedAt.toISOString() }),
-    status: "completed",
-    ended_at: endedAt.toISOString(),
-    duration_seconds: durationSeconds,
-    presentation_count: presentationCount,
-    correct_count: correctCards,
-    incorrect_count: uniqueCardCount - correctCards,
-    score,
-    updated_at: endedAt.toISOString()
+  console.info("learning_completion", {
+    type: "flashcards", session_id: sessionId, duration_ms: Date.now() - startedAt,
+    status: completed.status,
   });
-  return result;
+  if (completed.status === "conflict") throw new LearningStateError("Este treino já foi contabilizado.", 409);
+  if (completed.status === "not_found") throw new LearningStateError("Sessão de treino não encontrada.", 404);
+  if (completed.status === "queue_incomplete") throw new LearningStateError("Ainda existem cards pendentes nesta sessão.", 409);
+  if (completed.status === "busy") throw new LearningStateError("Outra alteração deste treino ainda está em andamento.", 409);
+  if (completed.status !== "effects_completed") throw new LearningStateError("A conclusão ainda está sendo reconciliada.", 503);
+  return completed.result;
 }
 
-export async function buildDeck(words: TeableRecord<WordFields>[], language: string, level: string, seed: string, desiredTypes: FlashcardType[], sensesByWord?: Map<string, TeableRecord<WordSenseFields>[]>) {
+export async function buildDeck(words: TeableRecord<WordFields>[], language: string, level: string, seed: string, desiredTypes: FlashcardType[], sensesByWord?: Map<string, TeableRecord<WordSenseFields>[]>, aiUsage?: { calls: number; tokens: number }, cachedPhrases?: Map<string, GeneratedPhrase>, nativeLanguageCode: NativeLanguageCode = 'pt-BR', vocabularyModel?: 'surface-v1') {
   const planned = countPlannedTypes(desiredTypes);
-  const generation = await generatePhrases(words, language, level);
+  const phraseWords = words.filter((_, index) => desiredTypes[index] === "cloze");
+  const generation = cachedPhrases
+    ? { phrases: cachedPhrases, rejectionReasons: {} as Record<string, number> }
+    : await generatePhrases(phraseWords, language, level, aiUsage, nativeLanguageCode);
   const resolved = resolveDueSenses(words, sensesByWord ?? new Map());
-  const cards = resolved.map(({ word, sense }, index) => buildActiveRecallCard(word, sense, desiredTypes[index] ?? "target_to_native", generation.phrases.get(word.id), index, sensesByWord?.get(word.id) ?? []));
+  const cards = resolved.map(({ word, sense }, index) => buildActiveRecallCard(word, sense, desiredTypes[index] ?? "target_to_native", generation.phrases.get(word.id), index, sensesByWord?.get(word.id) ?? [], nativeLanguageCode, vocabularyModel));
+  if (vocabularyModel === 'surface-v1') await addContextualSenseAliases(cards, language, nativeLanguageCode);
   const fallbacksByType: Record<string, number> = {};
   for (const card of cards) {
     if (card.generationSource === "fallback") fallbacksByType[card.type] = (fallbacksByType[card.type] ?? 0) + 1;
@@ -894,6 +806,13 @@ export async function buildDeck(words: TeableRecord<WordFields>[], language: str
 
 type GeneratedPhrase = { text: string; translation: string; supportingWordIds: string[] };
 type GeneratedPhraseInput = { text?: unknown; translation?: unknown; word_ids?: unknown };
+
+export function flashcardClozeCacheKey(word: TeableRecord<WordFields>, sense: TeableRecord<WordSenseFields>, language: string, level: string, nativeLanguageCode: NativeLanguageCode = 'pt-BR') {
+  return createHash("sha256").update(JSON.stringify([
+    2, nativeLanguageCode, sense.fields.translation_locale ?? 'pt-BR', word.id, sense.id || "legacy", language, level,
+    targetText(word), sense.fields.translation?.trim() || ""
+  ])).digest("hex");
+}
 
 export function validateGeneratedPhrases(items: GeneratedPhraseInput[], words: TeableRecord<WordFields>[]) {
   const generatedByWord = new Map<string, GeneratedPhrase>();
@@ -922,41 +841,54 @@ export function validateGeneratedPhrases(items: GeneratedPhraseInput[], words: T
   return { phrases: generatedByWord, rejectionReasons };
 }
 
-async function generatePhrases(words: TeableRecord<WordFields>[], language: string, level: string): Promise<{ phrases: Map<string, GeneratedPhrase>; rejectionReasons: Record<string, number> }> {
+async function generatePhrases(words: TeableRecord<WordFields>[], language: string, level: string, usage?: { calls: number; tokens: number }, nativeLanguageCode: NativeLanguageCode = 'pt-BR'): Promise<{ phrases: Map<string, GeneratedPhrase>; rejectionReasons: Record<string, number> }> {
   if (!words.length) return { phrases: new Map(), rejectionReasons: {} };
   const vocabulary = words.map((word) => ({ id: word.id, word: word.fields.display_text || word.fields.lemma, translation: word.fields.translation }));
   const request = () => withTimeout(createChatCompletion([
-    { role: "system", content: "Crie flashcards de frases naturais no idioma alvo e adequadas ao nível informado. Cada frase deve ter no máximo 5 palavras, usar a palavra-alvo exatamente como fornecida, uma única vez, sem flexionar ou conjugar, e resposta não ambígua. Use somente palavras muito comuns do idioma; permita no máximo uma palavra lexical nova e use artigos, preposições, pronomes ou auxiliares extras quando indispensável. Em word_ids, coloque primeiro o ID da palavra-alvo e opcionalmente um único ID de apoio. Responda somente JSON válido no formato {\"phrases\":[{\"text\":\"...\",\"translation\":\"...\",\"word_ids\":[\"target-id\",\"optional-support-id\"]}]} e escreva translation em português brasileiro." },
+    { role: "system", content: `Crie flashcards de frases naturais no idioma alvo e adequadas ao nível informado. Cada frase deve ter no máximo 5 palavras, usar a palavra-alvo exatamente como fornecida, uma única vez, sem flexionar ou conjugar, e resposta não ambígua. Use somente palavras muito comuns do idioma; permita no máximo uma palavra lexical nova e use artigos, preposições, pronomes ou auxiliares extras quando indispensável. Em word_ids, coloque primeiro o ID da palavra-alvo e opcionalmente um único ID de apoio. Responda somente JSON válido no formato {\"phrases\":[{\"text\":\"...\",\"translation\":\"...\",\"word_ids\":[\"target-id\",\"optional-support-id\"]}]} e escreva translation em ${pedagogicalLanguageName(nativeLanguageCode)}.` },
     { role: "user", content: `Idioma: ${language}\nNível: ${level}\nCrie ${words.length} frases. Cada frase deve usar uma palavra principal diferente desta lista: ${JSON.stringify(vocabulary)}\nVocabulário disponível: ${JSON.stringify(vocabulary)}` }
-  ], { temperature: 0.45, maxTokens: 1200 }), 8_000);
+  ], { temperature: 0.45, maxTokens: 1200, operation: "flashcards.phrases", timeoutMs: 5_000, disableThinking: true }), 5_000);
   let rejectionReasons: Record<string, number> = {};
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 600));
     try {
+      if (usage) usage.calls += 1;
       const ai = await request();
+      if (usage) usage.tokens += ai.tokensUsed ?? 0;
       const match = ai.content.match(/\{[\s\S]*\}/);
       const parsed = JSON.parse(match?.[0] ?? "{}") as { phrases?: GeneratedPhraseInput[] };
       const validated = validateGeneratedPhrases(parsed.phrases ?? [], words);
       rejectionReasons = validated.rejectionReasons;
       if (validated.phrases.size > 0) return validated;
-    } catch { /* timeout/JSON inválido: tenta uma vez mais e depois cai no fallback determinístico */ }
+    } catch (error) {
+      rejectionReasons = { [`generation_${safeErrorType(error)}`]: 1 };
+      // A slow provider must not hold the whole session open for another attempt.
+      if (error instanceof Error && (error.message === "Flashcard generation timed out." || error.name === "TimeoutError" || error.name === "AbortError")) break;
+    }
   }
   return { phrases: new Map(), rejectionReasons };
 }
 
-function buildActiveRecallCard(word: TeableRecord<WordFields>, sense: TeableRecord<WordSenseFields>, desiredType: "target_to_native" | "native_to_target" | "cloze" | "listening", phrase: GeneratedPhrase | undefined, index: number, wordSenses: TeableRecord<WordSenseFields>[] = []): Flashcard {
+function buildActiveRecallCard(word: TeableRecord<WordFields>, sense: TeableRecord<WordSenseFields>, desiredType: "target_to_native" | "native_to_target" | "cloze" | "listening", phrase: GeneratedPhrase | undefined, index: number, wordSenses: TeableRecord<WordSenseFields>[] = [], nativeLanguageCode: NativeLanguageCode = 'pt-BR', vocabularyModel?: 'surface-v1'): Flashcard {
   const target = targetText(word);
   // The card exercises one sense: prompts/answers come from the SENSE translation.
   // On comprehension/listening cards the OTHER senses of the same word count as
   // accepted synonyms; production cards keep lemma/display_text as alternatives.
   const translation = sense.fields.translation?.trim() || "";
   let type = desiredType;
+  const contextual = vocabularyModel === 'surface-v1';
+  const senseContext = contextual ? sense.fields.example_sentence?.trim() : undefined;
+  // A bare homograph cannot identify a requested meaning. Prefer a production
+  // prompt when a stored context is unavailable; do not guess between senses.
+  if (contextual && wordSenses.length > 1 && (type === 'target_to_native' || type === 'listening')) {
+    type = senseContext ? 'target_to_native' : 'native_to_target';
+  }
   if (type === "native_to_target" && !translation) type = phrase ? "cloze" : "target_to_native";
   if (type === "cloze" && !phrase) type = translation ? "native_to_target" : "target_to_native";
   const prompt = type === "listening" ? "" : type === "native_to_target" ? translation : type === "cloze" && phrase ? replaceTargetWithBlank(phrase.text, target) : target;
   const expectedAnswer = type === "target_to_native" || type === "listening" ? translation || target : target;
   const acceptedAnswers = type === "target_to_native" || type === "listening"
-    ? wordSenses
+    ? (contextual ? [] : wordSenses)
       .map((item) => item.fields.translation?.trim() ?? "")
       .filter((value, position, values) => Boolean(value) && value !== translation && value !== expectedAnswer && values.indexOf(value) === position)
     : [word.fields.lemma, word.fields.display_text].filter((value, position, values): value is string => Boolean(value) && value !== expectedAnswer && values.indexOf(value) === position);
@@ -977,8 +909,13 @@ function buildActiveRecallCard(word: TeableRecord<WordFields>, sense: TeableReco
     prompt,
     expectedAnswer,
     acceptedAnswers,
-    translation: translation || phrase?.translation || "Tradução ainda não cadastrada",
-    sentence: phrase?.text,
+    ...(contextual && wordSenses.length > 1 ? { explanation: ({
+      'pt-BR': `Significado pedido: ${translation}. Outros significados desta grafia: `,
+      es: `Significado solicitado: ${translation}. Otros significados de esta palabra: `,
+      en: `Requested meaning: ${translation}. Other meanings of this spelling: `,
+    }[nativeLanguageCode]) + wordSenses.filter(item => item.id !== sense.id).map(item => item.fields.translation).filter(Boolean).join('; ') } : {}),
+    translation: translation || phrase?.translation || ({ 'pt-BR': 'Tradução ainda não cadastrada', es: 'Traducción aún no disponible', en: 'Translation not available yet' }[nativeLanguageCode]),
+    sentence: type === 'target_to_native' && senseContext ? senseContext : phrase?.text,
     audioText: type === "listening" ? target : undefined,
     difficulty: type === "cloze" || type === "native_to_target" ? 2 : type === "listening" ? 3 : 1,
     generationSource: type === "cloze" ? "ai" : desiredType !== type ? "fallback" : "deterministic"
@@ -992,7 +929,6 @@ function hashSeed(seed: string) { let hash = 2166136261; for (const char of seed
 function isClientOperationId(value: string) { return /^[a-zA-Z0-9_-]{8,100}$/.test(value); }
 function isRecallRating(value: unknown): value is RecallRating { return value === "forgot" || value === "hard" || value === "good" || value === "easy"; }
 function isFlashcardDifficulty(value: unknown): value is FlashcardDifficulty { return value === "hard" || value === "easy"; }
-function cardsCount(cards: Flashcard[] | undefined) { return cards?.length ?? 0; }
 function targetText(word: TeableRecord<WordFields>) { return (word.fields.display_text || word.fields.lemma || "").trim(); }
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number) { return new Promise<T>((resolve, reject) => { const timer = setTimeout(() => reject(new Error("Flashcard generation timed out.")), timeoutMs); promise.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); }); }); }
 function isStoredFlashcard(value: unknown): value is Flashcard {
@@ -1075,3 +1011,24 @@ function compareAttemptRecords(a: TeableRecord<FlashcardAttemptFields>, b: Teabl
 function parseStringArray(value: string | undefined) { try { const parsed = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; } }
 function parseJson(value: string | undefined): Record<string, unknown> { try { const parsed = JSON.parse(value || "{}"); return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}; } catch { return {}; } }
 function safeErrorType(error: unknown) { return error instanceof LearningStateError ? `learning_state_${error.status}` : error instanceof Error ? error.name.slice(0, 80) : "unknown"; }
+
+async function assertOwnedFlashcardSnapshot(sessionId: string, userId: string, profile: TeableRecord<LanguageProfileFields>) {
+  const sessions = await getTeableClient().listRecordsWhereAll<PracticeSessionFields>("practiceSessions", [
+    { field: "user_id", value: userId }, { field: "language_profile_id", value: profile.id }
+  ]);
+  const session = sessions.find(record => record.id === sessionId && record.fields.user_id === userId && record.fields.language_profile_id === profile.id && record.fields.type === "flashcards");
+  if (!session) throw new LearningStateError("Sessão de treino não encontrada.", 404);
+  return assertRequestSessionCompatibility(session.fields, profile.fields.language_code);
+}
+
+/** Recheck legacy/resumed cards before display or scoring. Other senses used as
+ * accepted answers must also be actual meanings, not just stored strings. */
+export async function assertReviewCardMeanings(cards: readonly Flashcard[], language: string, nativeLanguage = "pt-BR") {
+  await assertVerifiedMeanings(cards.flatMap(card => {
+    const lemma = card.type === "target_to_native" ? card.prompt
+      : card.type === "listening" ? card.audioText || "" : card.expectedAnswer;
+    const translations = card.type === "target_to_native" || card.type === "listening"
+      ? [card.expectedAnswer, ...card.acceptedAnswers] : [card.translation];
+    return translations.map((translation, index) => ({ id: `${card.id}:${index}`, lemma, translation }));
+  }), language, nativeLanguage);
+}

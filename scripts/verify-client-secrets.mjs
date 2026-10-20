@@ -3,7 +3,8 @@ import path from "node:path";
 
 const envPath = process.argv[2] ?? ".env.local";
 if (!fs.existsSync(envPath)) throw new Error(`Environment file not found: ${envPath}`);
-if (!fs.existsSync(".next/static")) throw new Error("Build output not found. Run npm run build first.");
+const staticDirectory = path.join(process.env.TALKITO_QA_DIST_DIR || ".next", "static");
+if (!fs.existsSync(staticDirectory)) throw new Error("Build output not found. Run npm run build first.");
 
 const env = Object.fromEntries(
   fs.readFileSync(envPath, "utf8")
@@ -12,8 +13,8 @@ const env = Object.fromEntries(
     .filter(Boolean)
     .map((match) => [match[1], match[2]])
 );
-const secretKeys = ["SUPABASE_SERVICE_ROLE_KEY", "AI_API_KEY", "KOKORO_API_KEY", "ENCRYPTION_SECRET"];
-const clientBundle = readFiles(".next/static").map((file) => fs.readFileSync(file, "utf8")).join("\n");
+const secretKeys = ["SUPABASE_SERVICE_ROLE_KEY", "AI_API_KEY", "OPENROUTER_API_KEY", "OPENROUTER_TTS_API_KEY", "DEEPINFRA_API_KEY", "DEEPINFRA_TOKEN", "KOKORO_API_KEY", "ENCRYPTION_SECRET"];
+const clientBundle = readFiles(staticDirectory).map((file) => fs.readFileSync(file, "utf8")).join("\n");
 const leaked = secretKeys.filter((key) => {
   const value = env[key]?.trim();
   return value && !value.startsWith("replace-with") && clientBundle.includes(value);

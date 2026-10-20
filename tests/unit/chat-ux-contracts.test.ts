@@ -28,7 +28,7 @@ describe("chat ux contracts", () => {
     // O botão da tela só abre o diálogo (via requestFinalize); a ação final acontece na confirmação.
     expect(chat).toContain("const requestFinalize = () => setIsFinalizeDialogOpen(true);");
     expect(chat).toContain("onClick={requestFinalize}");
-    expect(chat).toContain("Finalizar e ver o resumo?");
+    expect(chat).toContain("chat.finishQuestion");
     expect(chat).toContain("void finishConversation()");
   });
 
@@ -48,6 +48,6 @@ describe("chat ux contracts", () => {
     expect(wordPlayer).toContain("<MessageAudioPlayer {...props} />");
     const audioPlayer = read("components/MessageAudioPlayer.tsx");
     expect(audioPlayer).toContain("showTranscript || state.status === \"error\"");
-    expect(audioPlayer).toContain("Áudio indisponível agora — leia a mensagem acima.");
+    expect(audioPlayer).toContain("wu.misc.audioUnavailable");
   });
 });

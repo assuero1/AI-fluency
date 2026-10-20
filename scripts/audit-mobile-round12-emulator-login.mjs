@@ -1,0 +1,12 @@
+import fs from 'node:fs';import {randomBytes} from 'node:crypto';import {execFileSync} from 'node:child_process';
+import {context} from './audit-mobile-round12-context.mjs';
+const c=await context(),file='/private/tmp/talkito-mobile-round12-credentials.json';
+const creds=JSON.parse(fs.readFileSync(file,'utf8'));if(creds.runId!==c.manifest.runId)throw Error('Fixture guard');
+const password='Aa12'+randomBytes(10).toString('hex');
+c.unwrap(await c.admin.auth.admin.updateUserById(c.manifest.authId,{password}));
+fs.writeFileSync(file,JSON.stringify({...creds,password},null,2)+'\n',{mode:0o600});
+const adb='/opt/homebrew/share/android-commandlinetools/platform-tools/adb';
+const input=(...args)=>execFileSync(adb,['-s','emulator-5584','shell','input',...args],{stdio:'pipe'});
+input('tap','420','1200');input('keyevent','123');input('keyevent',...Array(100).fill('67'));input('text',creds.email);
+input('keyevent','61');input('keyevent','123');input('keyevent',...Array(100).fill('67'));input('text',password);input('keyevent','66');
+console.log('Submitted synthetic emulator login; credentials not printed.');

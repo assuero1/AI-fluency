@@ -1,35 +1,37 @@
+import { conversationVocabularyPolicy, WORD_COUNT_NEW_ONLY, type ConversationVocabularyPolicy } from './conversation-vocabulary-policy';
+import type { SurfaceVocabularyCacheScope } from "./surface-vocabulary-cache";
+import { knownVocabularyCreditConfirmed } from "./known-vocabulary-credit";
+import type { VocabularyUsageInput } from "@/lib/supabase/client";
+import { analyzeSurfaceVocabulary } from "./surface-vocabulary";
+export type VocabularyModelOptions = { vocabularyModel?: "surface-v1"; retryUnresolved?: boolean; surfaceScope?: SurfaceVocabularyCacheScope; compact?: boolean };
+import { createVocabularyTelemetry, currentVocabularyTelemetry, type VocabularyTelemetry } from "./vocabulary-telemetry";
+import { buildChatVocabularyPlan, extractContextualVocabularyCandidates, vocabularyOccurrenceId, isVocabularyInflectionOf, normalizeVocabularySpelling, extractVocabularyOccurrences, parseVocabularyForms, fallbackVocabularyLemma, partitionVocabularyCandidates, type VocabularyCandidate, type ConversationVocabularyInput } from "@talkito/contracts";
+export { normalizeVocabularySpelling, extractVocabularyOccurrences, extractVocabularyCandidates, extractUserVocabularyCandidates, findChangedOriginalTokens, parseVocabularyForms, fallbackVocabularyLemma } from "@talkito/contracts";
+export type { VocabularyCandidate } from "@talkito/contracts";
+import type { NativeLanguageCode } from "@talkito/contracts";
+import { readSessionLanguageSnapshot, pedagogicalLanguageName } from "./language-context";
+import { validateSenseMatch } from "./sense-identity-match";
+import { verifyVocabularyMeanings } from "./meaning-verification";
 import "server-only";
 
 import { createChatCompletion } from "@/lib/ai/client";
 import { getTeableClient, TeableRecord, TeableRequestError } from "@/lib/supabase/client";
 import { LearningStateError } from "./access";
-import { CorrectionFields, getConversation, MessageFields, WordFields, WordSenseFields, WordUsageSummaryFields } from "./conversations";
-import { addSavedWordsToDailyFeedback } from "./feedback";
+import { getConversation, WordFields, WordSenseFields, WordUsageSummaryFields } from "./conversations";
 import { calculateAdaptiveReview, reviewToWordFields } from "./spaced-repetition";
 import {
   aggregateSenseReviewToWordFields,
   canonicalSenseKey,
+  canonicalSurfaceSenseKey,
   createWordSense,
   listSensesByWordIds,
   matchesCanonicalSenseKey,
   nextSenseOrderFromList,
   synthesizeLegacySense,
-  updateWordSense
 } from "./word-senses";
 import type { UserFields } from "./profile";
 
-export type VocabularyCandidate = {
-  id: string;
-  text: string;
-  normalized: string;
-  source: "user" | "assistant";
-  messageId: string;
-  context: string;
-  occurrenceCount: number;
-  correctOccurrenceCount: number;
-  incorrectOccurrenceCount: number;
-  eligible: boolean;
-};
+export type VocabularyCandidateGroups = VocabularyCandidateGroup[] & { unresolvedCount?: number };
 
 export type VocabularyCandidateGroup = {
   id: string;
@@ -54,26 +56,26 @@ export type ExistingVocabularyFamily = {
   lemma: string;
   displayText: string;
   formsJson?: string;
+  translationLocale?: string;
+  senseRecords?: Array<{ id: string; translation: string; translationLocale?: string; context?: string }>;
   senses?: string[]; // traduções dos sentidos já cadastrados (primário primeiro)
 };
 
-type VocabularyOccurrence = Omit<VocabularyCandidate, "id" | "occurrenceCount" | "correctOccurrenceCount" | "incorrectOccurrenceCount" | "eligible"> & {
-  wasCorrect: boolean;
-  occurrenceOrdinal: number;
-};
-
-type VocabularyLinguisticData = { lemma: string; translation: string; partOfSpeech: string; isNewSense?: boolean };
+type VocabularyLinguisticData = { lemma: string; translation: string; partOfSpeech: string; isNewSense?: boolean; matchedSenseId?: string };
 
 // Sentidos já cadastrados das palavras conhecidas, enviados à análise para que
 // ela distinga "mesmo significado" de "novo significado" no contexto.
-type KnownVocabularyEntry = { lemma: string; senses: string[] };
+type KnownVocabularyEntry = { lemma: string; senses: string[]; senseRecords?: ExistingVocabularyFamily["senseRecords"] };
 
 // Resultado de groupCandidatesByLemma antes da classificação contra o
 // vocabulário existente (kind/existingWordId entram só no picker).
 type VocabularyCandidateFamily = Omit<VocabularyCandidateGroup, "kind" | "existingWordId" | "existingTranslation">;
 
 const MAX_VOCABULARY_CANDIDATES = 80;
-const VOCABULARY_ANALYSIS_CHUNK_SIZE = 20;
+// Fresh occurrences need the same bounded response size as known senses.
+// A 20-item response hit the provider deadline before yielding parseable JSON.
+const VOCABULARY_ANALYSIS_CHUNK_SIZE = 5;
+const KNOWN_VOCABULARY_ANALYSIS_CHUNK_SIZE = 5;
 const VOCABULARY_ANALYSIS_CONCURRENCY = 3;
 const VOCABULARY_TRANSLATION_FALLBACK_CHUNK_SIZE = 5;
 const VOCABULARY_ANALYSIS_CACHE_TTL_MS = 10 * 60_000;
@@ -92,19 +94,15 @@ type VocabularyAnalysisCacheEntry = {
 // conversation produces new ids and therefore a fresh analysis.
 const vocabularyAnalysisCache = new Map<string, VocabularyAnalysisCacheEntry>();
 
+// Compatibility for persisted sense keys and other callers. Dictionary entries
+// and correction alignment below use accent-preserving spelling instead.
 export function normalizeVocabularyToken(value: string) {
-  return value
-    .normalize("NFKC")
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/gu, "")
-    .normalize("NFC");
+  return normalizeVocabularySpelling(value).normalize("NFD").replace(/[\u0300-\u036f]/gu, "").normalize("NFC");
 }
 
 // Common function words per language, stored pre-normalized (lowercase, no
-// diacritics). Portuguese is the learner's native language and is filtered for
-// every target language to kill native-language contamination.
+// diacritics). New callers filter the target language only, preserving cognates.
+// The legacy overload retains the former Portuguese contamination filter.
 const VOCABULARY_STOPWORDS: Record<string, ReadonlySet<string>> = {
   en: new Set([
     "a", "an", "the", "and", "or", "but", "if", "then", "when", "while", "of", "at", "by", "for", "with", "about",
@@ -197,149 +195,16 @@ const VOCABULARY_STOPWORDS: Record<string, ReadonlySet<string>> = {
 
 const PORTUGUESE_STOPWORDS = VOCABULARY_STOPWORDS.pt;
 
-export function isVocabularyStopword(value: string, language: string) {
+export function isVocabularyStopword(value: string, language: string, nativeLanguageCode?: NativeLanguageCode) {
   const word = normalizeVocabularyToken(value);
   if (!word) return false;
-  if (PORTUGUESE_STOPWORDS.has(word)) return true;
+  if (!nativeLanguageCode && PORTUGUESE_STOPWORDS.has(word)) return true;
   const code = language.toLowerCase().split(/[-_]/)[0];
   return VOCABULARY_STOPWORDS[code]?.has(word) ?? false;
 }
 
 export function canonicalVocabularyKey(userId: string, profileId: string, lemma: string) {
-  return JSON.stringify([userId, profileId, normalizeVocabularyToken(lemma)]);
-}
-
-function vocabularyCandidateId(source: VocabularyCandidate["source"], normalized: string) {
-  return `${source}:${normalized}`;
-}
-
-const CJK_REGEX = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-
-function tokenize(value: string) {
-  if (CJK_REGEX.test(value) && typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
-    const segmenter = new Intl.Segmenter("ja-JP", { granularity: "word" });
-    return [...segmenter.segment(value)]
-      .filter((item) => item.isWordLike)
-      .map((item) => normalizeVocabularyToken(item.segment))
-      .filter(Boolean);
-  }
-  return [...value.matchAll(/[\p{L}À-ÿ]+(?:['’][\p{L}À-ÿ]+)*/gu)]
-    .map((match) => normalizeVocabularyToken(match[0]))
-    .filter(Boolean);
-}
-
-export function findChangedOriginalTokens(originalText: string, correctedText: string) {
-  const original = tokenize(originalText);
-  const corrected = tokenize(correctedText);
-  const lengths = Array.from({ length: original.length + 1 }, () => Array<number>(corrected.length + 1).fill(0));
-  for (let left = original.length - 1; left >= 0; left -= 1) {
-    for (let right = corrected.length - 1; right >= 0; right -= 1) {
-      lengths[left][right] = original[left] === corrected[right]
-        ? lengths[left + 1][right + 1] + 1
-        : Math.max(lengths[left + 1][right], lengths[left][right + 1]);
-    }
-  }
-  const changed: string[] = [];
-  let left = 0;
-  let right = 0;
-  while (left < original.length) {
-    if (right < corrected.length && original[left] === corrected[right]) {
-      left += 1;
-      right += 1;
-    } else if (right < corrected.length && lengths[left][right + 1] > lengths[left + 1][right]) {
-      right += 1;
-    } else {
-      changed.push(original[left]);
-      left += 1;
-    }
-  }
-  return changed;
-}
-
-export function extractVocabularyOccurrences(
-  messages: TeableRecord<MessageFields>[],
-  corrections: TeableRecord<CorrectionFields>[] = [],
-  language = ""
-) {
-  const incorrectByMessage = new Map<string, Map<string, number>>();
-  for (const correction of corrections) {
-    const counts = incorrectByMessage.get(correction.fields.message_id) ?? new Map<string, number>();
-    for (const token of findChangedOriginalTokens(correction.fields.original_text, correction.fields.corrected_text)) {
-      counts.set(token, (counts.get(token) ?? 0) + 1);
-    }
-    incorrectByMessage.set(correction.fields.message_id, counts);
-  }
-  const occurrences: VocabularyOccurrence[] = [];
-  for (const message of messages) {
-    if (message.fields.role !== "user" && message.fields.role !== "assistant") continue;
-    const ordinalByToken = new Map<string, number>();
-    for (const match of message.fields.text.matchAll(/[\p{L}À-ÿ]+(?:['’][\p{L}À-ÿ]+)*/gu)) {
-      const text = match[0];
-      const normalized = normalizeVocabularyToken(text);
-      if (normalized.length < 2 || isVocabularyStopword(normalized, language)) continue;
-      const occurrenceOrdinal = (ordinalByToken.get(normalized) ?? 0) + 1;
-      ordinalByToken.set(normalized, occurrenceOrdinal);
-      const incorrectCounts = incorrectByMessage.get(message.id);
-      const incorrectRemaining = incorrectCounts?.get(normalized) ?? 0;
-      const wasCorrect = message.fields.role !== "user" || incorrectRemaining === 0;
-      if (!wasCorrect) incorrectCounts?.set(normalized, incorrectRemaining - 1);
-      occurrences.push({
-        text,
-        normalized,
-        source: message.fields.role,
-        messageId: message.id,
-        context: message.fields.text,
-        wasCorrect,
-        occurrenceOrdinal
-      });
-    }
-  }
-  return occurrences;
-}
-
-export function extractVocabularyCandidates(
-  messages: TeableRecord<MessageFields>[],
-  corrections: TeableRecord<CorrectionFields>[] = [],
-  language = ""
-) {
-  const candidates = new Map<string, VocabularyCandidate>();
-  for (const occurrence of extractVocabularyOccurrences(messages, corrections, language)) {
-    const id = vocabularyCandidateId(occurrence.source, occurrence.normalized);
-    const existing = candidates.get(id);
-    if (existing) {
-      existing.occurrenceCount += 1;
-      if (occurrence.wasCorrect) existing.correctOccurrenceCount += 1;
-      else existing.incorrectOccurrenceCount += 1;
-      existing.eligible = existing.correctOccurrenceCount > 0;
-      continue;
-    }
-    candidates.set(id, {
-      id,
-      text: occurrence.text,
-      normalized: occurrence.normalized,
-      source: occurrence.source,
-      messageId: occurrence.messageId,
-      context: occurrence.context,
-      occurrenceCount: 1,
-      correctOccurrenceCount: occurrence.wasCorrect ? 1 : 0,
-      incorrectOccurrenceCount: occurrence.wasCorrect ? 0 : 1,
-      eligible: occurrence.wasCorrect
-    });
-  }
-  return [...candidates.values()];
-}
-
-/**
- * Apenas palavras produzidas pelo usuário entram no pipeline de análise e
- * salvamento: sugestões que só apareceram em mensagens da IA não medem
- * domínio do aluno e inflam a análise (mais chunks de LLM, mais gravações).
- */
-export function extractUserVocabularyCandidates(
-  messages: TeableRecord<MessageFields>[],
-  corrections: TeableRecord<CorrectionFields>[] = [],
-  language = ""
-) {
-  return extractVocabularyCandidates(messages, corrections, language).filter((candidate) => candidate.source === "user");
+  return JSON.stringify([userId, profileId, normalizeVocabularySpelling(lemma)]);
 }
 
 /**
@@ -352,7 +217,7 @@ export function filterNewVocabularyCandidates(
   existingWords: string[],
   language: string
 ) {
-  const existing = new Set(existingWords.map(normalizeVocabularyToken));
+  const existing = new Set(existingWords.map(normalizeVocabularySpelling));
   return candidates.filter((candidate) =>
     !existing.has(candidate.normalized) &&
     !existing.has(fallbackVocabularyLemma(candidate.normalized, language))
@@ -363,28 +228,37 @@ export async function groupNewVocabularyCandidates(
   candidates: VocabularyCandidate[],
   existingWords: ExistingVocabularyFamily[],
   language: string,
-  conversationId?: string
-) {
-  const limited = rankVocabularyCandidates(candidates).slice(0, MAX_VOCABULARY_CANDIDATES);
+  conversationId?: string,
+  nativeLanguageCode: NativeLanguageCode = "pt-BR",
+  includeNewSenses = true,
+  options: VocabularyModelOptions = {}
+): Promise<VocabularyCandidateGroups> {
+  const analysisCandidates = includeNewSenses ? candidates : options.vocabularyModel === "surface-v1"
+    ? candidates.filter(candidate => !existingWords.some(word => normalizeVocabularySpelling(word.lemma || word.displayText) === candidate.normalized))
+    : partitionVocabularyCandidates(candidates, existingWords, language).fresh;
+  const surface = options.vocabularyModel === "surface-v1";
+  const ranked = rankVocabularyCandidates(analysisCandidates);
+  const limited = surface ? ranked.filter(candidate => candidate.correctOccurrenceCount > 0) : ranked.slice(0, MAX_VOCABULARY_CANDIDATES);
+  if (!limited.length) return [];
   const knownVocabulary = existingWords
-    .map((word) => ({ lemma: normalizeVocabularyToken(word.lemma || word.displayText), senses: word.senses ?? [] }))
+    .map((word) => ({ lemma: normalizeVocabularySpelling(word.lemma || word.displayText), senses: word.senses ?? [], senseRecords: surface && !word.senseRecords?.length && word.id && word.senses?.[0] ? [{ id: `legacy:${word.id}`, translation: word.senses[0], translationLocale: word.translationLocale ?? "pt-BR" }] : word.senseRecords }))
     .filter((entry) => entry.lemma);
-  const linguisticData = conversationId
-    ? await analyzeConversationVocabulary(conversationId, limited, language, knownVocabulary)
-    : await analyzeVocabulary(limited, language, knownVocabulary);
-  const families = groupCandidatesByLemma(limited, linguisticData);
+  const linguisticData = surface ? await analyzeSurfaceVocabulary(limited, language, knownVocabulary, nativeLanguageCode, { scope: options.surfaceScope, retryUnresolved: options.retryUnresolved, compact: options.compact }) : conversationId
+    ? await analyzeConversationVocabulary(conversationId, limited, language, knownVocabulary, nativeLanguageCode)
+    : await analyzeVocabulary(limited, language, knownVocabulary, nativeLanguageCode);
+  const families = groupCandidatesByLemma(limited, linguisticData).map(family => surface && !family.translation ? { ...family, eligible: false } : family);
   const wordKeySets = existingWords.map((word) => ({
     word,
     keys: new Set([
-      normalizeVocabularyToken(word.lemma || word.displayText),
-      normalizeVocabularyToken(word.displayText),
-      ...parseVocabularyForms(word.formsJson).map(normalizeVocabularyToken)
+      normalizeVocabularySpelling(word.lemma || word.displayText),
+      ...(surface ? [] : [normalizeVocabularySpelling(word.displayText)]),
+      ...(surface ? [] : parseVocabularyForms(word.formsJson).map(normalizeVocabularySpelling))
     ].filter(Boolean))
   }));
   const groups: VocabularyCandidateGroup[] = [];
   for (const family of families) {
     const match = wordKeySets.find(({ keys }) =>
-      keys.has(family.lemma) || family.forms.some((form) => keys.has(normalizeVocabularyToken(form)))
+      keys.has(family.lemma) || family.forms.some((form) => keys.has(normalizeVocabularySpelling(form)))
     );
     if (!match) {
       groups.push({ ...family, kind: "new_word" });
@@ -392,13 +266,14 @@ export async function groupNewVocabularyCandidates(
     }
     // Palavra conhecida: só permanece no picker quando a análise marcou um
     // significado distinto dos sentidos cadastrados.
+    if (!includeNewSenses) continue;
     const isNewSense = family.candidateIds.some((id) => linguisticData[id]?.isNewSense);
     if (!isNewSense) continue;
     const senses = match.word.senses ?? [];
-    const translationKey = normalizeVocabularyToken(family.translation);
+    const translationKey = normalizeVocabularySpelling(family.translation);
     // Mesma tradução com redação diferente é falso positivo da IA: se a
     // tradução normalizada já existe como sentido, tratar como known_sense.
-    if (translationKey && senses.some((sense) => normalizeVocabularyToken(sense) === translationKey)) continue;
+    if (translationKey && senses.some((sense) => normalizeVocabularySpelling(sense) === translationKey)) continue;
     groups.push({
       ...family,
       kind: "new_sense_of_existing",
@@ -406,37 +281,125 @@ export async function groupNewVocabularyCandidates(
       ...(senses[0] ? { existingTranslation: senses[0] } : {})
     });
   }
-  return groups;
+  return Object.defineProperty(groups, "unresolvedCount", { value: surface ? limited.filter(candidate => !linguisticData[candidate.id]?.translation).length : 0, enumerable: false }) as VocabularyCandidateGroups;
 }
 
-export async function getConversationVocabularyGroups(conversationId: string) {
+// Explicit word selection is the only chat path that checks new meanings of known words.
+export async function getSelectedVocabularyGroups(conversationId: string, messageId: string, selectedText: string) {
   const context = await getConversation(conversationId);
   if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
-  if (context.conversation.fields.status !== "completed") {
-    throw new LearningStateError("Finalize a conversa antes de escolher palavras.", 409);
-  }
-  const language = context.profile?.fields.language_code ?? "auto";
-  const scope = {
-    userId: context.conversation.fields.user_id,
-    profileId: context.conversation.fields.language_profile_id
-  };
-  const scopedWords = await getTeableClient().listRecordsWhereAll<WordFields>("words", [
-    { field: "user_id", value: scope.userId },
-    { field: "language_profile_id", value: scope.profileId }
+  if (await conversationVocabularyPolicy(context.conversation) === WORD_COUNT_NEW_ONLY) return [];
+  const message = context.messages.find(item => item.id === messageId);
+  if (!message) throw new LearningStateError("Mensagem não encontrada.", 404);
+  const language = context.profile?.fields.language_code ?? "en";
+  const nativeLanguageCode = readSessionLanguageSnapshot(context.conversation.fields, language).nativeLanguageCode;
+  const candidates = extractContextualVocabularyCandidates([message], context.corrections, language, nativeLanguageCode)
+    .filter(candidate => candidate.normalized === normalizeVocabularySpelling(selectedText));
+  if (!candidates.length) throw new LearningStateError("Selecione uma palavra da mensagem.", 422);
+  const words = await getTeableClient().listRecordsWhereAll<WordFields>("words", [
+    { field: "user_id", value: context.conversation.fields.user_id },
+    { field: "language_profile_id", value: context.conversation.fields.language_profile_id }
   ]);
-  const sensesByWord = await listSensesByWordIds(scopedWords.map((word) => word.id));
-  return groupNewVocabularyCandidates(
-    extractUserVocabularyCandidates(context.messages, context.corrections, language),
-    scopedWords.map((word) => ({
-      id: word.id,
-      lemma: word.fields.lemma,
-      displayText: word.fields.display_text,
-      formsJson: word.fields.forms_json,
-      senses: knownSenseTranslations(word, sensesByWord.get(word.id))
-    })),
-    language,
-    conversationId
-  );
+  const sensesByWord = await listSensesByWordIds(words.map(word => word.id));
+  return groupNewVocabularyCandidates(candidates, words.map(word => ({ id: word.id, lemma: word.fields.lemma,
+    displayText: word.fields.display_text, formsJson: word.fields.forms_json,
+    senses: knownSenseTranslations(word, sensesByWord.get(word.id)),
+    senseRecords: (sensesByWord.get(word.id) ?? []).map(sense => ({ id: sense.id, translation: sense.fields.translation,
+      translationLocale: sense.fields.translation_locale ?? 'pt-BR', context: sense.fields.example_sentence }))
+  })), language, undefined, nativeLanguageCode, true);
+}
+
+export async function resolveConversationVocabularyModel(conversationId: string) {
+  const context = await getConversation(conversationId);
+  if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
+  return vocabularyModelForContext(context);
+}
+
+async function vocabularyModelForContext(context: NonNullable<Awaited<ReturnType<typeof getConversation>>>) {
+  const sessions = await getTeableClient().listRecordsWhereAll<{ configuration_json?: string; conversation_id: string; user_id: string; language_profile_id: string }>("practiceSessions", [
+    { field: "conversation_id", value: context.conversation.id },
+    { field: "user_id", value: context.conversation.fields.user_id },
+    { field: "language_profile_id", value: context.conversation.fields.language_profile_id }
+  ]);
+  // Historical sessions without a creation-time marker keep their legacy model.
+  for (const session of sessions) {
+    try {
+      const configuration: unknown = JSON.parse(session.fields.configuration_json ?? "{}");
+      if (configuration && typeof configuration === "object" && "vocabularyModel" in configuration && configuration.vocabularyModel === "surface-v1") return "surface-v1" as const;
+    } catch { /* A malformed historical configuration never opts into a new model. */ }
+  }
+  return "legacy" as const;
+}
+
+export async function getConversationVocabularyInput(conversationId: string, includeSenses = false): Promise<ConversationVocabularyInput & { words: ExistingVocabularyFamily[]; vocabularyModel: "surface-v1" | "legacy"; vocabularyPolicy: ConversationVocabularyPolicy }> {
+  const context = await getConversation(conversationId);
+  if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
+  return vocabularyInputFromContext(context, includeSenses);
+}
+
+async function vocabularyInputFromContext(context: NonNullable<Awaited<ReturnType<typeof getConversation>>>, includeSenses = false): Promise<ConversationVocabularyInput & { words: ExistingVocabularyFamily[]; vocabularyModel: "surface-v1" | "legacy"; vocabularyPolicy: ConversationVocabularyPolicy }> {
+  if (context.conversation.fields.status !== "completed") throw new LearningStateError("Finalize a conversa antes de escolher palavras.", 409);
+  const language = context.profile?.fields.language_code ?? "en";
+  const nativeLanguageCode = readSessionLanguageSnapshot(context.conversation.fields, language).nativeLanguageCode;
+  const vocabularyModel = await vocabularyModelForContext(context);
+  const vocabularyPolicy = await conversationVocabularyPolicy(context.conversation);
+  includeSenses = vocabularyPolicy !== WORD_COUNT_NEW_ONLY && (includeSenses || vocabularyModel === "surface-v1");
+  const words = await getTeableClient().listRecordsWhereAll<WordFields>("words", [
+    { field: "user_id", value: context.conversation.fields.user_id },
+    { field: "language_profile_id", value: context.conversation.fields.language_profile_id }
+  ]);
+  const sensesByWord = includeSenses ? await listSensesByWordIds(words.map(word => word.id)) : new Map<string, TeableRecord<WordSenseFields>[]>();
+  return { language, nativeLanguageCode, vocabularyModel, vocabularyPolicy,
+    messages: context.messages.map(message => ({ id: message.id, fields: { role: message.fields.role, text: message.fields.text } })),
+    corrections: context.corrections.map(correction => ({ fields: { message_id: correction.fields.message_id, original_text: correction.fields.original_text, corrected_text: correction.fields.corrected_text } })),
+    words: words.map(word => ({ id: word.id, lemma: word.fields.lemma, displayText: word.fields.display_text, ...(vocabularyPolicy !== WORD_COUNT_NEW_ONLY ? { formsJson: word.fields.forms_json } : {}), translationLocale: word.fields.translation_locale,
+      ...(includeSenses ? { senses: knownSenseTranslations(word, sensesByWord.get(word.id)), senseRecords: (sensesByWord.get(word.id) ?? []).map(sense => ({ id: sense.id, translation: sense.fields.translation, translationLocale: sense.fields.translation_locale ?? "pt-BR", context: sense.fields.example_sentence })) } : {}) }))
+  };
+}
+
+export async function getConversationVocabularyGroups(conversationId: string, newCandidateIds?: string[], options: { includeNewSenses?: boolean } & VocabularyModelOptions = {}) {
+  const context = await getConversation(conversationId);
+  if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
+  const input = await vocabularyInputFromContext(context, options.includeNewSenses);
+  const senseUsedAt = context.conversation.fields.ended_at || context.conversation.fields.started_at;
+  const surface = input.vocabularyModel === "surface-v1";
+  options = { ...options, vocabularyModel: surface ? "surface-v1" : undefined, ...(surface ? { surfaceScope: { conversationId, userId: context.conversation.fields.user_id, profileId: context.conversation.fields.language_profile_id } } : {}) };
+  const requested = newCandidateIds ? new Set(newCandidateIds) : null;
+  // The device supplies IDs only; ownership, transcript and counts come from the server.
+  const hybrid = input.vocabularyPolicy === WORD_COUNT_NEW_ONLY;
+  if (hybrid) options = { ...options, compact: true };
+  const knownSpellings = new Set(input.words.map(word => normalizeVocabularySpelling(word.lemma || word.displayText || '')));
+  const candidates = extractContextualVocabularyCandidates(input.messages, input.corrections, input.language, input.nativeLanguageCode)
+    .filter(candidate => candidate.source === "user" && (!hybrid || !knownSpellings.has(candidate.normalized)) && (!requested || requested.has(candidate.id) || requested.has(`${candidate.source}:${candidate.normalized}`)));
+  // Hybrid credits do not depend on linguistic analysis. Overlap their existing
+  // confirmation with discovery instead of adding database latency afterwards.
+  const [groups] = await Promise.all([
+    groupNewVocabularyCandidates(candidates, input.words, input.language, conversationId, input.nativeLanguageCode, !hybrid && (Boolean(options.includeNewSenses) || surface), options),
+    surface && hybrid ? withVocabularySaveLock(conversationId, () => persistSelectedVocabulary(conversationId, [], true, { ...options, retryUnresolved: false }, context)) : Promise.resolve(),
+  ]);
+  if (surface && !hybrid) await withVocabularySaveLock(conversationId, () => persistSelectedVocabulary(conversationId, [], true, { ...options, retryUnresolved: false }, context));
+  if (options.includeNewSenses && !surface) {
+    // Only the completed-summary opt-in resolves known senses. Turn recording
+    // remains deterministic and cheap. The shared analysis cache is reused by
+    // the picker save, and occurrence identities prevent a second word credit.
+    await withVocabularySaveLock(conversationId, async () => {
+      const analysis = readVocabularyAnalysisCache(conversationId)?.analyses ?? {};
+      for (const word of input.words) for (const sense of word.senseRecords ?? []) {
+        const matching = candidates.filter(candidate => analysis[candidate.id]?.matchedSenseId === sense.id);
+        if (!matching.length || !word.id) continue;
+        await getTeableClient().recordVocabularyUsageDurably<WordUsageSummaryFields>({
+          wordId: word.id, conversationId, forms: [...new Set(matching.map(candidate => candidate.text))],
+          observedCount: matching.length, correctUseCount: matching.filter(candidate => candidate.correctOccurrenceCount > 0).length,
+          correctionCount: matching.reduce((sum, candidate) => sum + candidate.incorrectOccurrenceCount, 0),
+          usedAt: senseUsedAt || new Date().toISOString(), senseId: sense.id,
+          desiredSenseUses: matching.filter(candidate => candidate.correctOccurrenceCount > 0).length,
+          occurrences: matching.map(candidate => ({ id: candidate.id, correct: candidate.correctOccurrenceCount > 0, senseId: sense.id }))
+        });
+      }
+      return { savedCount: 0, newWordCount: 0, updatedWordCount: 0, rejectedCount: 0, savedWords: [] };
+    });
+  }
+  return groups;
 }
 
 /**
@@ -458,19 +421,51 @@ function knownSenseTranslations(word: TeableRecord<WordFields>, senses: TeableRe
   return legacy ? [legacy] : [];
 }
 
+// Canonicalize explicit grammatical aliases only; unknown labels stay distinct.
+function vocabularyPartOfSpeechIdentity(value: string) {
+  const label = normalizeVocabularySpelling(value);
+  const aliases: Record<string, string> = {
+    article: "determiner", det: "determiner", art: "determiner",
+    n: "noun", v: "verb", adj: "adjective", adv: "adverb",
+    pron: "pronoun", prep: "preposition", conj: "conjunction", interj: "interjection"
+  };
+  return Object.hasOwn(aliases, label) ? aliases[label] : label;
+}
+
 function groupCandidatesByLemma(
   candidates: VocabularyCandidate[],
   linguisticData: Record<string, VocabularyLinguisticData>
 ) {
   const groups = new Map<string, VocabularyCandidateFamily>();
+  const explicitClasses = new Map<string, Set<string>>();
+  for (const candidate of candidates) {
+    const linguistic = linguisticData[candidate.id];
+    if (!linguistic || linguistic.matchedSenseId) continue;
+    const partOfSpeech = vocabularyPartOfSpeechIdentity(linguistic.partOfSpeech ?? "");
+    if (!partOfSpeech) continue;
+    const lemma = normalizeVocabularySpelling(linguistic.lemma) || candidate.normalized;
+    const glossKey = JSON.stringify([lemma, normalizeVocabularySpelling(linguistic.translation)]);
+    const classes = explicitClasses.get(glossKey) ?? new Set<string>();
+    classes.add(partOfSpeech);
+    explicitClasses.set(glossKey, classes);
+  }
   for (const candidate of candidates) {
     const linguistic = linguisticData[candidate.id] ?? {
       lemma: candidate.normalized,
       translation: "",
       partOfSpeech: ""
     };
-    const lemma = normalizeVocabularyToken(linguistic.lemma) || candidate.normalized;
-    const existing = groups.get(lemma);
+    const lemma = normalizeVocabularySpelling(linguistic.lemma) || candidate.normalized;
+    const translation = normalizeVocabularySpelling(linguistic.translation);
+    const classes = explicitClasses.get(JSON.stringify([lemma, translation]));
+    // Missing POS can join one unambiguous explicit class, but cannot choose
+    // between noun/adjective senses with an identical gloss (orange/laranja).
+    const partOfSpeech = vocabularyPartOfSpeechIdentity(linguistic.partOfSpeech ?? "") ||
+      (classes?.size === 1 ? [...classes][0] : "");
+    // Stored sense IDs remain authoritative and separate from inferred groups.
+    const senseIdentity = linguistic.matchedSenseId ?? JSON.stringify([translation, partOfSpeech]);
+    const familyKey = JSON.stringify([lemma, senseIdentity]);
+    const existing = groups.get(familyKey);
     if (existing) {
       existing.forms = uniqueVocabularyForms([...existing.forms, candidate.text]);
       existing.candidateIds.push(candidate.id);
@@ -483,8 +478,8 @@ function groupCandidatesByLemma(
       if (!existing.partOfSpeech && linguistic.partOfSpeech) existing.partOfSpeech = linguistic.partOfSpeech;
       continue;
     }
-    groups.set(lemma, {
-      id: `lemma:${lemma}`,
+    groups.set(familyKey, {
+      id: `lemma:${lemma}:${senseIdentity}`,
       lemma,
       displayText: lemma,
       translation: linguistic.translation,
@@ -504,29 +499,30 @@ function groupCandidatesByLemma(
   })).filter((group) => group.candidateIds.length > 0);
 }
 
-export function parseVocabularyForms(value: string | undefined) {
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((form): form is string => typeof form === "string" && Boolean(form.trim())) : [];
-  } catch {
-    return [];
-  }
-}
-
 function uniqueVocabularyForms(forms: string[]) {
   const seen = new Set<string>();
   return forms.filter((form) => {
-    const key = normalizeVocabularyToken(form);
+    const key = normalizeVocabularySpelling(form);
     if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
-export async function saveSelectedVocabulary(conversationId: string, candidateIds: string[]) {
+export async function saveSelectedVocabulary(conversationId: string, candidateIds: string[], options: VocabularyModelOptions = {}) {
+  return withVocabularySaveLock(conversationId, () => persistSelectedVocabulary(conversationId, candidateIds, false, options));
+}
+
+// Known words are credited automatically during practice; the picker remains
+// reserved for additions. Use the same lock and per-conversation summaries so
+// retries and the later manual save cannot count the same occurrences twice.
+export async function recordKnownVocabularyUsage(conversationId: string, options: VocabularyModelOptions = {}) {
+  return withVocabularySaveLock(conversationId, () => persistSelectedVocabulary(conversationId, [], true, options));
+}
+
+async function withVocabularySaveLock(conversationId: string, operation: () => ReturnType<typeof persistSelectedVocabulary>) {
   const previous = vocabularySaveLocks.get(conversationId) ?? Promise.resolve(undefined);
-  const current = previous.catch(() => undefined).then(() => persistSelectedVocabulary(conversationId, candidateIds));
+  const current = previous.catch(() => undefined).then(operation);
   vocabularySaveLocks.set(conversationId, current);
   try {
     return await current;
@@ -535,19 +531,18 @@ export async function saveSelectedVocabulary(conversationId: string, candidateId
   }
 }
 
-async function persistSelectedVocabulary(conversationId: string, candidateIds: string[]) {
-  const context = await getConversation(conversationId);
+async function persistSelectedVocabulary(conversationId: string, candidateIds: string[], knownOnly = false, options: VocabularyModelOptions = {}, completedContext?: NonNullable<Awaited<ReturnType<typeof getConversation>>>) {
+  const startedAt = Date.now();
+  const context = completedContext ?? await getConversation(conversationId);
   if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
-  if (context.conversation.fields.status !== "completed") {
+  const surface = await vocabularyModelForContext(context) === "surface-v1";
+  const hybrid = await conversationVocabularyPolicy(context.conversation) === WORD_COUNT_NEW_ONLY;
+  if (hybrid) options = { ...options, compact: true };
+  if (!knownOnly && context.conversation.fields.status !== "completed") {
     throw new LearningStateError("Finalize a conversa antes de salvar palavras.", 409);
   }
-  const language = context.profile?.fields.language_code ?? "auto";
-  const allOccurrences = extractVocabularyOccurrences(context.messages, context.corrections, language);
-  const allowed = new Map(extractUserVocabularyCandidates(context.messages, context.corrections, language).map((item) => [item.id, item]));
-  const selected = rankVocabularyCandidates(
-    [...new Set(candidateIds)].map((id) => allowed.get(id)).filter((item): item is VocabularyCandidate => Boolean(item))
-  ).slice(0, MAX_VOCABULARY_CANDIDATES);
-  if (!selected.length) throw new LearningStateError("Selecione ao menos uma palavra.", 400);
+  const language = context.profile?.fields.language_code ?? "en";
+  const nativeLanguageCode = readSessionLanguageSnapshot(context.conversation.fields, language).nativeLanguageCode;
 
   const client = getTeableClient();
   const scope = { userId: context.conversation.fields.user_id, profileId: context.conversation.fields.language_profile_id };
@@ -558,46 +553,149 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
   const [existingWords, usageSummaries, userRecord] = await Promise.all([
     client.listRecordsWhereAll<WordFields>("words", scopeFilters),
     client.listRecordsWhere<WordUsageSummaryFields>("wordUsageSummaries", "conversation_id", conversationId),
-    client.getRecord<UserFields>("users", scope.userId).catch(() => undefined)
+    hybrid ? Promise.resolve(undefined) : client.getRecord<UserFields>("users", scope.userId).catch(() => undefined)
   ]);
   const timeZone = userRecord?.fields.timezone ?? "UTC";
   const now = new Date().toISOString();
   const reviewDue = new Date(Date.now() + 7 * 86400000).toISOString();
   const scopedWords = existingWords;
-  const sensesByWord = await listSensesByWordIds(scopedWords.map((word) => word.id));
-  const linguisticData = await analyzeConversationVocabulary(
+  if (hybrid && knownOnly) {
+    const plan = buildChatVocabularyPlan({ messages: context.messages, corrections: context.corrections, language,
+      knownSpellings: scopedWords.map(word => word.fields.lemma || word.fields.display_text || ''), inventoryVersion: 'server' });
+    if (plan.segmentation === 'unsupported') throw new LearningStateError('Não foi possível reconhecer as palavras neste idioma.', 503);
+    const wordsBySpelling = new Map(scopedWords.map(word => [normalizeVocabularySpelling(word.fields.lemma || word.fields.display_text || ''), word]));
+    let savedCount = 0;
+    const savedWords: { wordId: string; displayText: string; translation: string; candidateIds: string[] }[] = [];
+    const pending: VocabularyUsageInput[] = [];
+    const dates = new Map(context.messages.map(row => [row.id, row.fields.created_at]));
+    for (const group of plan.known) {
+      const word = wordsBySpelling.get(group.normalized)!;
+      const previous = usageSummaries.find(row => row.fields.usage_key === wordUsageKey(word.id, conversationId));
+      const occurrences = group.occurrences.map(row => ({ id: row.id, correct: row.eligible }));
+      const timestamps = group.occurrences.filter(row => !group.eligibleCount || row.eligible).map(row => Date.parse(dates.get(row.messageId) ?? '')).filter(Number.isFinite);
+      const usedAt = timestamps.length ? new Date(Math.max(...timestamps)).toISOString() : undefined;
+      if (!usedAt) throw new LearningStateError('Não foi possível confirmar a data dos usos.', 503);
+      const credit: VocabularyUsageInput = { wordId: word.id, conversationId,
+        forms: [...new Set(group.occurrences.map(row => row.text))], observedCount: group.observedCount,
+        correctUseCount: group.eligibleCount, correctionCount: group.incorrectCount, usedAt,
+        firstUsedAt: new Date(Math.min(...timestamps)).toISOString(), desiredSenseUses: 0, occurrences };
+      if (!knownVocabularyCreditConfirmed(previous?.fields, credit)) pending.push(credit);
+      savedWords.push({ wordId: word.id, displayText: word.fields.display_text || group.text, translation: word.fields.translation, candidateIds: occurrences.map(row => row.id) });
+    }
+    // Bounded atomic batches replace one network round trip per word. The
+    // existing durable credit function remains authoritative for each entry.
+    for (let offset = 0; offset < pending.length; offset += 200) {
+      const persisted = await client.recordKnownVocabularyUsageBatch<WordUsageSummaryFields>(conversationId, pending.slice(offset, offset + 200));
+      for (const row of persisted) {
+        const previous = usageSummaries.find(old => old.fields.word_id === row.fields.word_id);
+        savedCount += Math.max(0, Number(row.fields.observed_count ?? 0) - Number(previous?.fields.observed_count ?? 0));
+      }
+    }
+    return { savedCount, newWordCount: 0, updatedWordCount: savedWords.length, rejectedCount: 0, savedWords, vocabularyPolicy: WORD_COUNT_NEW_ONLY };
+  }
+  const allOccurrences = extractVocabularyOccurrences(context.messages, context.corrections, language, nativeLanguageCode);
+  const contextualCandidates = extractContextualVocabularyCandidates(context.messages, context.corrections, language, nativeLanguageCode)
+    .filter(candidate => candidate.source === "user");
+  const allowed = new Map(contextualCandidates.map(item => [item.id, item]));
+  const requested = new Set(candidateIds);
+  if (!knownOnly && candidateIds.some(id => id.startsWith("occ:") && !allowed.has(id))) {
+    throw new LearningStateError("Palavra selecionada não pertence a esta conversa.", 422);
+  }
+  let selected = rankVocabularyCandidates(contextualCandidates.filter(candidate =>
+    requested.has(candidate.id) || requested.has(`${candidate.source}:${candidate.normalized}`)
+  ));
+  if (!surface) selected = selected.slice(0, MAX_VOCABULARY_CANDIDATES);
+  if (surface) selected = selected.filter(candidate => candidate.correctOccurrenceCount > 0);
+  if (!knownOnly && !selected.length) throw new LearningStateError("Selecione ao menos uma palavra.", 400);
+
+  // Revalidate the inventory at save time. A formerly unknown spelling that
+  // another device adopted must not silently gain another meaning here.
+  if (hybrid && !knownOnly) selected = selected.filter(candidate => !scopedWords.some(word =>
+    normalizeVocabularySpelling(word.fields.lemma || word.fields.display_text || '') === candidate.normalized));
+  if (hybrid && !knownOnly && !selected.length) return persistSelectedVocabulary(conversationId, [], true, options, context);
+  const knownAnalysis: Record<string, VocabularyLinguisticData> = {};
+  if (knownOnly) {
+    selected = [...allowed.values()].filter((candidate) => {
+      const word = scopedWords.find((item) => {
+        const keys = [item.fields.lemma || item.fields.display_text, ...(surface ? [] : [item.fields.display_text, ...parseVocabularyForms(item.fields.forms_json)])].map(normalizeVocabularySpelling);
+        return keys.includes(candidate.normalized) || (!surface && isVocabularyInflectionOf(candidate.normalized, item.fields.lemma, language));
+      });
+      if (!word || candidate.correctOccurrenceCount === 0) return false;
+      knownAnalysis[candidate.id] = { lemma: word.fields.lemma, translation: word.fields.translation, partOfSpeech: word.fields.part_of_speech };
+      return true;
+    });
+    if (!selected.length) return { savedCount: 0, newWordCount: 0, updatedWordCount: 0, rejectedCount: 0 };
+  }
+  const sensesByWord = knownOnly && !surface ? new Map<string, TeableRecord<WordSenseFields>[]>() : await listSensesByWordIds(scopedWords.map((word) => word.id));
+  const analysisStartedAt = Date.now();
+  const analyze = surface ? (_conversationId: string, candidates: VocabularyCandidate[], language: string, known: KnownVocabularyEntry[], native: NativeLanguageCode) => analyzeSurfaceVocabulary(candidates, language, known, native, { scope: { conversationId, userId: scope.userId, profileId: scope.profileId }, retryUnresolved: options.retryUnresolved, compact: options.compact }) : analyzeConversationVocabulary;
+  const linguisticData = knownOnly && !surface ? knownAnalysis : await analyze(
     conversationId,
     selected,
     language,
     scopedWords
       .map((word) => ({
-        lemma: normalizeVocabularyToken(word.fields.lemma || word.fields.display_text),
-        senses: knownSenseTranslations(word, sensesByWord.get(word.id))
+        lemma: normalizeVocabularySpelling(word.fields.lemma || word.fields.display_text),
+        senses: knownSenseTranslations(word, sensesByWord.get(word.id)),
+      senseRecords: surface && !sensesByWord.get(word.id)?.length && word.fields.translation ? [{ id: `legacy:${word.id}`, translation: word.fields.translation, translationLocale: word.fields.translation_locale ?? "pt-BR" }] : (sensesByWord.get(word.id) ?? []).map(sense => ({ id: sense.id, translation: sense.fields.translation, translationLocale: sense.fields.translation_locale ?? "pt-BR", context: sense.fields.example_sentence }))
       }))
-      .filter((entry) => entry.lemma)
+      .filter((entry) => entry.lemma),
+    nativeLanguageCode
   );
+  if (surface) for (const candidate of selected) {
+    const analysis = linguisticData[candidate.id];
+    const legacy = scopedWords.find(word => analysis?.matchedSenseId === `legacy:${word.id}`);
+    if (legacy) analysis.translation = legacy.fields.translation;
+  }
+  if (surface) selected = selected.filter(candidate => Boolean(linguisticData[candidate.id]?.translation) && (!knownOnly || Boolean(linguisticData[candidate.id]?.matchedSenseId)));
+  const analysisMs = Date.now() - analysisStartedAt;
   let savedCount = 0;
   let newWordCount = 0;
   let rejectedCount = 0;
   let updatedWordCount = 0;
 
-  for (const family of groupCandidatesByLemma(selected, linguisticData)) {
+  let needsGeneralReconciliation = false;
+  const newlyCreatedWordIds = new Set<string>();
+  const adoptedWordIds = new Set<string>();
+  const savedWords: { wordId: string; displayText: string; translation: string; candidateIds: string[] }[] = [];
+  const families = groupCandidatesByLemma(selected, linguisticData);
+  // Validate the displayed dictionary pairs in batches, preserving the same
+  // independent review while avoiding one store/AI round trip per word.
+  const verificationStartedAt = Date.now();
+  const verificationIds = new Map(families.map(family => [family.id, families.filter(sibling => sibling.lemma === family.lemma).length === 1 ? family.lemma : family.id]));
+  const familyVerdicts = knownOnly ? new Map() : await verifyVocabularyMeanings(families.filter(family => family.translation).map(family => {
+    const keys = new Set([family.lemma, ...family.forms.map(normalizeVocabularySpelling)]);
+    const existing = existingWords.find(item => surface ? normalizeVocabularySpelling(item.fields.lemma || item.fields.display_text) === family.lemma :
+      matchesCanonicalVocabularyKey(item.fields.canonical_key, canonicalVocabularyKey(scope.userId, scope.profileId, family.lemma)) ||
+      keys.has(normalizeVocabularySpelling(item.fields.lemma || item.fields.display_text)) ||
+      (!surface && parseVocabularyForms(item.fields.forms_json).some(form => keys.has(normalizeVocabularySpelling(form))))
+    );
+    return { id: verificationIds.get(family.id)!, lemma: existing?.fields.display_text || existing?.fields.lemma || family.lemma,
+      translation: family.translation, partOfSpeech: family.partOfSpeech };
+  }), language, nativeLanguageCode);
+
+  const verificationMs = Date.now() - verificationStartedAt;
+  const persistenceStartedAt = Date.now();
+  for (const family of families) {
     const familyCandidates = selected.filter((candidate) => family.candidateIds.includes(candidate.id));
-    const candidateKeys = new Set(familyCandidates.map((candidate) => `${candidate.source}:${candidate.normalized}`));
+    const candidateKeys = new Set(familyCandidates.map(candidate => candidate.id));
     const relevant = allOccurrences.filter((occurrence) =>
-      occurrence.wasCorrect && candidateKeys.has(`${occurrence.source}:${occurrence.normalized}`)
+      candidateKeys.has(vocabularyOccurrenceId(occurrence))
     );
     if (!relevant.length) continue;
     rejectedCount += familyCandidates.reduce((sum, candidate) => sum + candidate.incorrectOccurrenceCount, 0);
     const canonicalKey = canonicalVocabularyKey(scope.userId, scope.profileId, family.lemma);
     const forms = uniqueVocabularyForms([...family.forms, ...relevant.map((occurrence) => occurrence.text)]);
-    const correctUseCount = relevant.filter((occurrence) => occurrence.source === "user").length;
-    const familyKeys = new Set([family.lemma, ...family.forms.map(normalizeVocabularyToken)]);
-    let word = existingWords.find((item) =>
+    let correctUseCount = relevant.filter((occurrence) => occurrence.source === "user" && occurrence.wasCorrect).length;
+    const familyKeys = new Set([family.lemma, ...family.forms.map(normalizeVocabularySpelling)]);
+    let word = existingWords.find((item) => surface ? normalizeVocabularySpelling(item.fields.lemma || item.fields.display_text) === family.lemma :
       matchesCanonicalVocabularyKey(item.fields.canonical_key, canonicalKey) ||
-        familyKeys.has(normalizeVocabularyToken(item.fields.lemma || item.fields.display_text)) ||
-        parseVocabularyForms(item.fields.forms_json).some((form) => familyKeys.has(normalizeVocabularyToken(form)))
+        familyKeys.has(normalizeVocabularySpelling(item.fields.lemma || item.fields.display_text)) ||
+        (!surface && parseVocabularyForms(item.fields.forms_json).some((form) => familyKeys.has(normalizeVocabularySpelling(form))))
     );
+    if (!knownOnly && family.translation) {
+      if (familyVerdicts.get(verificationIds.get(family.id))?.verdict !== "valid") continue;
+    }
     let createdWord = false;
     if (!word) {
       // A word without a translation is worse than no word: the Palavras tab
@@ -609,7 +707,8 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
         );
         continue;
       }
-      const fields: WordFields = {
+      const fields: WordFields & { vocabulary_adopted_from_conversation_id: string } = {
+        vocabulary_adopted_from_conversation_id: conversationId,
         Name: family.lemma,
         user_id: scope.userId,
         language_profile_id: scope.profileId,
@@ -618,16 +717,18 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
         display_text: family.lemma,
         forms_json: JSON.stringify(forms),
         translation: family.translation,
+        translation_locale: nativeLanguageCode,
         part_of_speech: family.partOfSpeech,
-        familiarity_score: 1,
-        total_uses: correctUseCount,
-        last_used_at: now,
-        first_used_at: now,
+        familiarity_score: correctUseCount > 0 ? 1 : 0,
+        total_uses: 0,
+        last_used_at: surface ? latestSurfaceUseAt(relevant, context) : now,
+        first_used_at: surface ? surfaceUseAt(relevant, context, "first") : now,
         review_due_at: reviewDue
       };
       try {
         word = await client.createRecord<WordFields>("words", fields);
         createdWord = true;
+        newlyCreatedWordIds.add(word.id);
         existingWords.push(word);
       } catch (error) {
         if (!(error instanceof TeableRequestError) || ![400, 409, 422].includes(error.status)) throw error;
@@ -636,26 +737,26 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
         if (!word) throw error;
       }
     }
+    if (hybrid && !knownOnly && !createdWord && !newlyCreatedWordIds.has(word.id)) { needsGeneralReconciliation = true; continue; }
     const resolvedWord = word;
     const wordSenses = sensesByWord.get(resolvedWord.id) ?? [];
     const translationBeforeSave = (resolvedWord.fields.translation ?? "").trim();
     const usageKey = wordUsageKey(resolvedWord.id, conversationId);
     const existingUsage = usageSummaries.find((summary) => summary.fields.usage_key === usageKey);
     const previousObservedCount = Number(existingUsage?.fields.observed_count ?? 0);
-    const wordSummaries = await client.listRecordsWhere<WordUsageSummaryFields>("wordUsageSummaries", "word_id", resolvedWord.id);
-    const otherUses = wordSummaries
-      .filter((summary) => summary.fields.usage_key !== usageKey)
-      .reduce((sum, summary) => sum + Number(summary.fields.correct_use_count ?? 0), 0);
-    const mergedForms = uniqueVocabularyForms([...parseVocabularyForms(resolvedWord.fields.forms_json), ...forms]);
+    const senseCorrectUseCount = correctUseCount;
+    const wordCandidateKeys = new Set(families.filter(sibling => sibling.lemma === family.lemma).flatMap(sibling => sibling.candidateIds));
+    const wordOccurrences = allOccurrences.filter(occurrence => wordCandidateKeys.has(vocabularyOccurrenceId(occurrence)));
+    correctUseCount = wordOccurrences.filter(occurrence => occurrence.source === "user" && occurrence.wasCorrect).length;
+    // A later picker save may select only one of the already credited forms.
+    correctUseCount = Math.max(correctUseCount, Number(existingUsage?.fields.correct_use_count ?? 0));
+
     const dueTime = resolvedWord.fields.review_due_at ? new Date(resolvedWord.fields.review_due_at).getTime() : 0;
-    const implicitReview = correctUseCount > 0 && resolvedWord.fields.review_state === "review" && dueTime > 0 && dueTime <= Date.now()
+    const implicitReview = !surface && correctUseCount > 0 && resolvedWord.fields.review_state === "review" && dueTime > 0 && dueTime <= Date.now()
       ? calculateAdaptiveReview(resolvedWord.fields, [{ rating: "good" }], new Date(now), timeZone, resolvedWord.id)
       : null;
     const wordUpdate: Partial<WordFields> = {
-      forms_json: JSON.stringify(mergedForms),
-      total_uses: otherUses + correctUseCount,
-      last_used_at: correctUseCount > 0 ? now : resolvedWord.fields.last_used_at,
-      ...(!resolvedWord.fields.translation && family.translation ? { translation: family.translation } : {}),
+      ...(!resolvedWord.fields.translation && family.translation ? { translation: family.translation, translation_locale: nativeLanguageCode } : {}),
       ...(!resolvedWord.fields.part_of_speech && family.partOfSpeech ? { part_of_speech: family.partOfSpeech } : {}),
       ...(implicitReview ? { ...reviewToWordFields(implicitReview), implicit_review_at: now } : {})
     };
@@ -669,38 +770,40 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
       part_of_speech: family.partOfSpeech,
       example_sentence: relevant[0]?.context ?? "",
       source: "chat" as const,
+      translation_locale: nativeLanguageCode,
       review_due_at: reviewDue,
       review_state: "new" as const,
       created_at: now
     };
+    const senseKeyForEntry = surface ? canonicalSurfaceSenseKey : canonicalSenseKey;
     let senseToCreate: WordSenseFields | null = null;
     if (createdWord) {
       senseToCreate = {
         ...senseBase,
-        sense_key: canonicalSenseKey(scope.userId, scope.profileId, family.lemma, family.translation),
+        sense_key: senseKeyForEntry(scope.userId, scope.profileId, family.lemma, family.translation),
         translation: family.translation,
         is_primary: true,
         sense_order: 1,
-        total_uses: correctUseCount
+        total_uses: 0
       };
-    } else if (!wordSenses.length && filledTranslation) {
+    } else if ((!knownOnly || surface) && !wordSenses.length && (filledTranslation || family.translation === translationBeforeSave)) {
       // Buraco do backfill: a palavra não tinha sentido nem tradução; a
       // tradução que acabou de preencher words.translation vira o primário.
       senseToCreate = {
         ...senseBase,
-        sense_key: canonicalSenseKey(scope.userId, scope.profileId, family.lemma, filledTranslation),
-        translation: filledTranslation,
+        sense_key: senseKeyForEntry(scope.userId, scope.profileId, family.lemma, filledTranslation || family.translation),
+        translation: filledTranslation || family.translation,
         is_primary: true,
         sense_order: 1,
-        total_uses: correctUseCount
+        total_uses: 0
       };
-    } else if (family.translation && family.candidateIds.some((id) => linguisticData[id]?.isNewSense)) {
-      const senseKey = canonicalSenseKey(scope.userId, scope.profileId, family.lemma, family.translation);
+    } else if (family.translation && (newlyCreatedWordIds.has(resolvedWord.id) || family.candidateIds.some((id) => linguisticData[id]?.isNewSense))) {
+      const senseKey = senseKeyForEntry(scope.userId, scope.profileId, family.lemma, family.translation);
       // Dedupe por sense_key/tradução normalizada: falso positivo da IA vira
       // known_sense mesmo que a análise diga new_sense.
       const alreadyKnown = wordSenses.some((sense) =>
         matchesCanonicalSenseKey(sense.fields.sense_key, senseKey) ||
-        normalizeVocabularyToken(sense.fields.translation ?? "") === normalizeVocabularyToken(family.translation)
+        normalizeVocabularySpelling(sense.fields.translation ?? "") === normalizeVocabularySpelling(family.translation)
       );
       if (!alreadyKnown) {
         senseToCreate = {
@@ -709,103 +812,66 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
           translation: family.translation,
           is_primary: false,
           sense_order: nextSenseOrderFromList(wordSenses),
-          total_uses: correctUseCount
+          total_uses: 0
         };
       }
     }
-    const summaryFields: WordUsageSummaryFields = {
-      Name: forms[0] ?? family.lemma,
-      user_id: scope.userId,
-      usage_key: usageKey,
-      word_id: resolvedWord.id,
-      conversation_id: conversationId,
-      forms_json: JSON.stringify(forms),
-      observed_count: relevant.length,
-      correct_use_count: correctUseCount,
-      correction_count: familyCandidates.reduce((sum, candidate) => sum + candidate.incorrectOccurrenceCount, 0),
-      first_used_at: existingUsage?.fields.first_used_at || now,
-      last_used_at: now
-    };
-    word = await client.updateRecord<WordFields>("words", resolvedWord.id, wordUpdate);
-    // Gravações independentes da família em paralelo: o sentido novo e o resumo
-    // de uso não dependem um do outro.
-    const [createdSense, persisted] = await Promise.all([
-      senseToCreate ? createWordSense(senseToCreate) : Promise.resolve(null),
-      upsertWordUsageSummary(client, usageSummaries, existingUsage, summaryFields)
-    ]);
+    // Metadata may be retried independently. Usage counters and their ledger
+    // are committed together by PostgreSQL, with the word row locked.
+    if (Object.keys(wordUpdate).length) await client.updateRecord<WordFields>("words", resolvedWord.id, wordUpdate);
+    const createdSense = senseToCreate ? await createWordSense(senseToCreate) : null;
     if (createdSense) {
       const allSenses = [...wordSenses, createdSense];
       sensesByWord.set(resolvedWord.id, allSenses);
-      // O cache da word reflete o agregado dos sentidos (a tradução do
-      // primário não muda). Sem sentidos pré-existentes não há o que agregar.
-      if (wordSenses.length) {
-        await client.updateRecord<WordFields>("words", resolvedWord.id, aggregateSenseReviewToWordFields(allSenses));
-      }
+      if (wordSenses.length) await client.updateRecord<WordFields>("words", resolvedWord.id, aggregateSenseReviewToWordFields(allSenses));
     }
-    // Sentido existente reutilizado: incrementa o contador do sentido cuja
-    // tradução corresponde à usada. Palavras legadas sem sentidos não têm onde
-    // contar (seguem só com words.total_uses). Falha aqui não aborta o save.
-    // O delta usa o resumo desta conversa ANTES do upsert: num retry do save
-    // (idempotente no nível da palavra) o delta é 0 e o sentido não dobra.
-    const senseUseDelta = Math.max(0, correctUseCount - Number(existingUsage?.fields.correct_use_count ?? 0));
-    if (!createdSense && senseUseDelta > 0 && family.translation) {
-      const familySenseKey = canonicalSenseKey(scope.userId, scope.profileId, family.lemma, family.translation);
-      const matched = wordSenses.find((sense) =>
-        matchesCanonicalSenseKey(sense.fields.sense_key, familySenseKey) ||
-        normalizeVocabularyToken(sense.fields.translation ?? "") === normalizeVocabularyToken(family.translation)
-      );
-      if (matched) {
-        try {
-          const updated = await updateWordSense(matched.id, { total_uses: Number(matched.fields.total_uses ?? 0) + senseUseDelta });
-          Object.assign(matched, updated);
-        } catch (error) {
-          console.warn(`sense total_uses increment failed for sense ${matched.id}`, error);
-        }
-      }
-    }
-    if (!existingUsage) usageSummaries.push(persisted);
-    savedCount += Math.max(0, relevant.length - previousObservedCount);
-    if (createdWord) newWordCount += 1;
-    else updatedWordCount += 1;
+    const familySenseKey = senseKeyForEntry(scope.userId, scope.profileId, family.lemma, family.translation);
+    const matchedIds = new Set(family.candidateIds.map(id => linguisticData[id]?.matchedSenseId).filter(Boolean));
+    const matchedSense = knownOnly && !surface ? null : createdSense ?? wordSenses.find(sense => matchedIds.has(sense.id)) ?? wordSenses.find(sense =>
+      matchesCanonicalSenseKey(sense.fields.sense_key, familySenseKey) ||
+      normalizeVocabularySpelling(sense.fields.translation ?? "") === normalizeVocabularySpelling(family.translation)
+    );
+    const persisted = await client.recordVocabularyUsageDurably<WordUsageSummaryFields>({
+      wordId: resolvedWord.id, conversationId, forms,
+      observedCount: Math.max(previousObservedCount, wordOccurrences.length), correctUseCount,
+      correctionCount: familyCandidates.reduce((sum, candidate) => sum + candidate.incorrectOccurrenceCount, 0),
+      usedAt: surface ? latestSurfaceUseAt(relevant, context) : now, firstUsedAt: surface ? surfaceUseAt(relevant, context, "first") : now, senseId: matchedSense?.id, desiredSenseUses: matchedSense ? senseCorrectUseCount : 0,
+      occurrences: relevant.map(occurrence => ({ id: vocabularyOccurrenceId(occurrence), correct: occurrence.source === "user" && occurrence.wasCorrect, senseId: matchedSense?.id }))
+    });
+    if (existingUsage) Object.assign(existingUsage, persisted);
+    else usageSummaries.push(persisted);
+    savedWords.push({ wordId: resolvedWord.id, displayText: resolvedWord.fields.display_text || family.lemma,
+      translation: family.translation || resolvedWord.fields.translation, candidateIds: [...new Set(familyCandidates.map(candidate => requested.has(`${candidate.source}:${candidate.normalized}`) ? `${candidate.source}:${candidate.normalized}` : candidate.id))] });
+    savedCount += Math.max(0, Number(persisted.fields.observed_count ?? 0) - previousObservedCount);
+    if ((resolvedWord.fields as WordFields & { vocabulary_adopted_from_conversation_id?: string }).vocabulary_adopted_from_conversation_id === conversationId) {
+      adoptedWordIds.add(resolvedWord.id);
+      newWordCount = adoptedWordIds.size;
+    } else updatedWordCount += 1;
   }
+  if (hybrid && needsGeneralReconciliation) {
+    const reconciled = await persistSelectedVocabulary(conversationId, [], true, options, context);
+    savedCount += reconciled.savedCount;
+    updatedWordCount += reconciled.updatedWordCount;
+    for (const row of reconciled.savedWords ?? []) if (!savedWords.some(saved => saved.wordId === row.wordId)) savedWords.push(row);
+  }
+  if (knownOnly) return { savedCount, newWordCount, updatedWordCount, rejectedCount, savedWords };
   try {
-    await addSavedWordsToDailyFeedback(context.conversation, newWordCount);
+    await client.applyVocabularyAdoptionsToFeedback(conversationId);
   } catch (error) {
     console.warn("Words were saved but the daily feedback word count could not be updated.", error);
   }
-  return { savedCount, newWordCount, updatedWordCount, rejectedCount };
+  console.info("[vocabulary-save]", { selectedCount: selected.length, savedWordCount: savedWords.length,
+    analysisMs, verificationMs, persistenceMs: Date.now() - persistenceStartedAt, totalMs: Date.now() - startedAt });
+  return { savedCount, newWordCount, updatedWordCount, rejectedCount, savedWords };
 }
 
 function wordUsageKey(wordId: string, conversationId: string) {
   return JSON.stringify([wordId, conversationId]);
 }
 
-async function upsertWordUsageSummary(
-  client: ReturnType<typeof getTeableClient>,
-  usageSummaries: TeableRecord<WordUsageSummaryFields>[],
-  existing: TeableRecord<WordUsageSummaryFields> | undefined,
-  fields: WordUsageSummaryFields
-) {
-  if (existing) {
-    const updated = await client.updateRecord<WordUsageSummaryFields>("wordUsageSummaries", existing.id, fields);
-    Object.assign(existing, updated);
-    return updated;
-  }
-  try {
-    return await client.createRecord<WordUsageSummaryFields>("wordUsageSummaries", fields);
-  } catch (error) {
-    if (!(error instanceof TeableRequestError) || ![400, 409, 422].includes(error.status)) throw error;
-    const refreshed = await client.listRecordsWhere<WordUsageSummaryFields>("wordUsageSummaries", "usage_key", fields.usage_key);
-    const concurrent = refreshed.find((summary) => summary.fields.usage_key === fields.usage_key);
-    if (!concurrent) throw error;
-    return client.updateRecord<WordUsageSummaryFields>("wordUsageSummaries", concurrent.id, fields);
-  }
-}
-
 /**
- * Legacy rows store canonical_key values built with the previous normalization
- * (which kept diacritics). Both sides are normalized at lookup time so an old
- * "café" key still matches the new "cafe" key instead of duplicating the word.
+ * Normalize case and Unicode when comparing stored keys. Keep diacritics:
+ * distinct dictionary entries such as Spanish si/sí must not be merged.
  */
 function matchesCanonicalVocabularyKey(storedKey: string | undefined, canonicalKey: string) {
   if (!storedKey) return false;
@@ -836,11 +902,14 @@ async function analyzeConversationVocabulary(
   conversationId: string,
   candidates: VocabularyCandidate[],
   language: string,
-  knownVocabulary: KnownVocabularyEntry[] = []
+  knownVocabulary: KnownVocabularyEntry[] = [],
+  nativeLanguageCode: NativeLanguageCode = "pt-BR"
 ) {
   const cached = readVocabularyAnalysisCache(conversationId);
-  const missing = candidates.filter((candidate) => !cached?.analyses[candidate.id]);
-  const analyzed = missing.length ? await analyzeVocabulary(missing, language, knownVocabulary) : {};
+  const missing = candidates.filter((candidate) => !cached?.analyses[candidate.id]?.translation);
+  currentVocabularyTelemetry()?.count("memory_hit", candidates.length - missing.length);
+  currentVocabularyTelemetry()?.count("cache_miss", missing.length);
+  const analyzed = missing.length ? await analyzeVocabulary(missing, language, knownVocabulary, nativeLanguageCode) : {};
   const analyses = { ...cached?.analyses, ...analyzed };
   if (Object.keys(analyses).length) writeVocabularyAnalysisCache(conversationId, analyses);
   return Object.fromEntries(candidates.map((candidate) => [candidate.id, analyses[candidate.id] ?? {
@@ -888,28 +957,83 @@ function stableVocabularyAnalysisHash(ids: string[]) {
   return hash.toString(36);
 }
 
-async function analyzeVocabulary(candidates: VocabularyCandidate[], language: string, knownVocabulary: KnownVocabularyEntry[] = []) {
-  const merged = Object.fromEntries(candidates.map((candidate) => [candidate.id, {
-    lemma: fallbackVocabularyLemma(candidate.normalized, language),
-    translation: "",
-    partOfSpeech: ""
-  }])) as Record<string, VocabularyLinguisticData>;
-  // Batching keeps each response small enough to avoid the truncated JSON that
-  // used to push every candidate silently onto the fallback lemma. Chunks run
-  // with small concurrency so a full conversation analysis stays inside the
-  // picker wait without hammering the provider's per-key rate limit.
-  const chunkResults: Record<string, VocabularyLinguisticData>[] = [];
-  await runWithConcurrency(
-    VOCABULARY_ANALYSIS_CONCURRENCY,
-    Math.ceil(candidates.length / VOCABULARY_ANALYSIS_CHUNK_SIZE),
-    async (chunkIndex) => {
-      const chunk = candidates.slice(chunkIndex * VOCABULARY_ANALYSIS_CHUNK_SIZE, (chunkIndex + 1) * VOCABULARY_ANALYSIS_CHUNK_SIZE);
-      chunkResults.push(await analyzeVocabularyChunk(chunk, language, knownVocabulary));
+async function analyzeVocabulary(candidates: VocabularyCandidate[], language: string, knownVocabulary: KnownVocabularyEntry[] = [], nativeLanguageCode: NativeLanguageCode = "pt-BR") {
+  const inherited = currentVocabularyTelemetry();
+  const telemetry = inherited ?? createVocabularyTelemetry();
+  try {
+    const merged = Object.fromEntries(candidates.map((candidate) => [candidate.id, {
+      lemma: fallbackVocabularyLemma(candidate.normalized, language),
+      translation: "",
+      partOfSpeech: ""
+    }])) as Record<string, VocabularyLinguisticData>;
+    // Batching keeps each response small enough to avoid the truncated JSON that
+    // used to push every candidate silently onto the fallback lemma. Chunks run
+    // with small concurrency so a full conversation analysis stays inside the
+    // picker wait without hammering the provider's per-key rate limit.
+    // Sense identity carries longer prompts/answers than fresh-word dictionary
+    // glosses. Isolate those occurrences so a large fresh batch cannot consume
+    // their response budget or turn a failed batch into lexical-only analysis.
+    const knownCandidates: VocabularyCandidate[] = [];
+    const freshCandidates: VocabularyCandidate[] = [];
+    for (const candidate of candidates) {
+      const known = knownVocabulary.some(entry => candidate.normalized === entry.lemma || isVocabularyInflectionOf(candidate.normalized, entry.lemma, language));
+      (known ? knownCandidates : freshCandidates).push(candidate);
     }
-  );
-  for (const result of chunkResults) Object.assign(merged, result);
-  await translateMissingTranslations(merged, candidates, language);
-  return merged;
+    const chunks: VocabularyCandidate[][] = [];
+    for (const [items, size] of [[knownCandidates, KNOWN_VOCABULARY_ANALYSIS_CHUNK_SIZE], [freshCandidates, VOCABULARY_ANALYSIS_CHUNK_SIZE]] as const) {
+      for (let index = 0; index < items.length; index += size) chunks.push(items.slice(index, index + size));
+    }
+    const chunkResults: Record<string, VocabularyLinguisticData>[] = [];
+    await runWithConcurrency(
+      VOCABULARY_ANALYSIS_CONCURRENCY,
+      chunks.length,
+      async (chunkIndex) => {
+        const chunk = chunks[chunkIndex];
+        const result = await telemetry.measure("analysis", chunk.length, () => analyzeVocabularyChunk(chunk, language, knownVocabulary, nativeLanguageCode, telemetry));
+        telemetry.count("fallback", chunk.filter(candidate => !result[candidate.id]?.translation).length);
+        chunkResults.push(result);
+      }
+    );
+    const analyzedIds = new Set(chunkResults.flatMap(result => Object.keys(result)));
+    const canonicalRepairIds = new Set(freshCandidates.filter(candidate => !analyzedIds.has(candidate.id)).map(candidate => candidate.id));
+    for (const result of chunkResults) Object.assign(merged, result);
+    // Changing a surface form to its lemma does not make its gloss invalid:
+    // bought -> buy/comprar is already a dictionary pair. Preserve it only after
+    // independent review; contextual conjugations (buy/comprei) still need repair.
+    const inflected = candidates.filter(candidate => merged[candidate.id]?.translation &&
+      normalizeVocabularySpelling(merged[candidate.id].lemma) !== candidate.normalized);
+    if (inflected.length) {
+      try {
+        const verdicts = await verifyVocabularyMeanings(inflected.map(candidate => ({
+          id: candidate.id, lemma: merged[candidate.id].lemma, translation: merged[candidate.id].translation,
+          partOfSpeech: merged[candidate.id].partOfSpeech, context: candidate.context
+        })), language, nativeLanguageCode, { telemetry });
+        for (const candidate of inflected) {
+          if (verdicts.get(candidate.id)?.verdict !== "valid") merged[candidate.id].translation = "";
+        }
+      } catch {
+        for (const candidate of inflected) merged[candidate.id].translation = "";
+        console.warn("vocabulary_verification_unavailable");
+      }
+    }
+    await translateMissingTranslations(merged, candidates, language, nativeLanguageCode, telemetry, canonicalRepairIds, new Set(knownVocabulary.map(entry => normalizeVocabularySpelling(entry.lemma))));
+    // A plausible-looking gloss is not proof of a meaning. Check every proposal,
+    // including unchanged lemmas and newly discovered senses, independently.
+    const proposed = candidates.filter(candidate => merged[candidate.id]?.translation).map(candidate => ({
+      id: candidate.id, lemma: merged[candidate.id].lemma, translation: merged[candidate.id].translation,
+      partOfSpeech: merged[candidate.id].partOfSpeech, context: candidate.context
+    }));
+    try {
+      const verdicts = await verifyVocabularyMeanings(proposed, language, nativeLanguageCode, { telemetry });
+      for (const item of proposed) if (verdicts.get(item.id)?.verdict !== "valid") merged[item.id].translation = "";
+    } catch {
+      // Do not persist an unverified gloss when the reviewer is unavailable.
+      for (const item of proposed) merged[item.id].translation = "";
+      console.warn("vocabulary_verification_unavailable");
+    }
+    telemetry.count("missing_translation", candidates.filter(candidate => !merged[candidate.id]?.translation).length);
+    return merged;
+  } finally { if (!inherited) telemetry.finish(); }
 }
 
 async function runWithConcurrency<T>(limit: number, total: number, worker: (index: number) => Promise<T>) {
@@ -924,7 +1048,7 @@ async function runWithConcurrency<T>(limit: number, total: number, worker: (inde
   await Promise.all(runners);
 }
 
-async function analyzeVocabularyChunk(chunk: VocabularyCandidate[], language: string, knownVocabulary: KnownVocabularyEntry[] = []) {
+async function analyzeVocabularyChunk(chunk: VocabularyCandidate[], language: string, knownVocabulary: KnownVocabularyEntry[] = [], nativeLanguageCode: NativeLanguageCode = "pt-BR", telemetry?: VocabularyTelemetry) {
   // Só os sentidos das palavras conhecidas presentes no chunk entram no
   // prompt, para mantê-lo pequeno mesmo com vocabulários grandes.
   const relevantKnown = knownVocabulary.filter((entry) =>
@@ -937,16 +1061,17 @@ async function analyzeVocabularyChunk(chunk: VocabularyCandidate[], language: st
     const response = await createChatCompletion([
       {
         role: "system",
-        content: "Analise vocabulário no idioma informado. Para cada item, se o lemma consta em 'Palavras conhecidas', compare o significado no contexto com os sentidos cadastrados: se for um significado diferente, responda sense_status=new_sense e traduza o NOVO significado; se for o mesmo, sense_status=known_sense. Responda somente JSON válido: array de {id, lemma, translation, part_of_speech, sense_status}. Preserve cada id exatamente, agrupe flexões usando o mesmo lemma canônico de dicionário, traduza brevemente para português brasileiro e informe a classe gramatical no idioma alvo."
+        content: `Analise vocabulário no idioma informado. Para cada item, se o lemma consta em 'Palavras conhecidas', compare o significado no contexto com os sentidos cadastrados: se for um significado diferente, responda sense_status=new_sense e traduza o NOVO significado; se for o mesmo, sense_status=known_sense. Responda somente JSON válido: array de {id, lemma, translation, part_of_speech, sense_status}. Preserve cada id exatamente. Preserve a ortografia correta e todos os acentos do lemma. Nunca use uma grafia incorreta como lemma. Agrupe flexões usando o mesmo lemma canônico de dicionário, traduza brevemente para ${pedagogicalLanguageName(nativeLanguageCode)} e informe a classe gramatical no idioma alvo. translation deve traduzir o lemma, na mesma forma gramatical de dicionário, nunca a flexão do texto original. Verbos no infinitivo exigem tradução no infinitivo: debo → lemma deber → translation dever, nunca devo; went → lemma go → translation ir, nunca fui. Use o contexto apenas para identificar o significado. O token entre <target> e </target> é a ocorrência específica a analisar; palavras iguais fora da marca podem ter sentidos diferentes. Quando houver senseRecords, responda matchedSenseId com um ID fornecido para known_sense ou null para new_sense. Compare significado e contexto mesmo com glosses em outras línguas; uma nova tradução não cria um sentido novo.`
       },
       {
         role: "user",
         content: `Idioma: ${language}\nPalavras conhecidas: ${JSON.stringify(relevantKnown)}\nItens: ${JSON.stringify(chunk.map((candidate) => ({ id: candidate.id, text: candidate.text, context: candidate.context })))}`
       }
-    ], { temperature: 0, maxTokens: 2_000, timeoutMs: 15_000, disableThinking: true });
+    ], { temperature: 0, maxTokens: 2_000, operation: "vocabulary.selection", timeoutMs: 15_000, disableThinking: true });
     content = response.content;
-  } catch (error) {
-    console.error(`Vocabulary analysis failed for ${chunk.length} candidate(s) in ${language}; keeping fallback lemmas.`, error);
+  } catch {
+    telemetry?.count("analysis_unavailable");
+    console.error("vocabulary_analysis_unavailable");
     return {} as Record<string, VocabularyLinguisticData>;
   }
   try {
@@ -959,11 +1084,15 @@ async function analyzeVocabularyChunk(chunk: VocabularyCandidate[], language: st
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const item = value as Record<string, unknown>;
       if (typeof item.id !== "string" || !allowedIds.has(item.id) || typeof item.lemma !== "string") continue;
-      const lemma = normalizeVocabularyToken(item.lemma);
+      const lemma = normalizeVocabularySpelling(item.lemma);
       if (!lemma) continue;
       // sense_status ausente/malformado → comportamento legado (sem isNewSense).
-      const senseStatus = typeof item.sense_status === "string" ? item.sense_status.trim() : "";
+      const knownEntry = relevantKnown.find(entry => entry.lemma === lemma);
+      const validatedMatch = knownEntry?.senseRecords?.length ? validateSenseMatch(item, knownEntry.senseRecords) : null;
+      const requiresIdentity = Boolean(knownEntry?.senseRecords?.length);
+      const senseStatus = requiresIdentity ? (validatedMatch?.kind === "new" ? "new_sense" : "known_sense") : typeof item.sense_status === "string" ? item.sense_status.trim() : "";
       result[item.id] = {
+        ...(validatedMatch?.kind === "known" ? { matchedSenseId: validatedMatch.senseId } : {}),
         lemma,
         translation: typeof item.translation === "string" ? item.translation.trim() : "",
         partOfSpeech: typeof item.part_of_speech === "string" ? item.part_of_speech.trim() : "",
@@ -971,8 +1100,9 @@ async function analyzeVocabularyChunk(chunk: VocabularyCandidate[], language: st
       };
     }
     return result;
-  } catch (error) {
-    console.error(`Vocabulary analysis response could not be parsed for ${chunk.length} candidate(s) in ${language}; keeping fallback lemmas.`, error);
+  } catch {
+    telemetry?.count("analysis_parse_failure");
+    console.error("vocabulary_analysis_parse_failure");
     return {} as Record<string, VocabularyLinguisticData>;
   }
 }
@@ -987,9 +1117,14 @@ async function analyzeVocabularyChunk(chunk: VocabularyCandidate[], language: st
 async function translateMissingTranslations(
   analyses: Record<string, VocabularyLinguisticData>,
   candidates: VocabularyCandidate[],
-  language: string
+  language: string,
+  nativeLanguageCode: NativeLanguageCode = "pt-BR",
+  telemetry: VocabularyTelemetry,
+  canonicalRepairIds: ReadonlySet<string>,
+  knownLemmas: ReadonlySet<string>
 ) {
   const missing = candidates.filter((candidate) => !analyses[candidate.id]?.translation);
+  telemetry.count("canonical_repair", missing.filter(candidate => canonicalRepairIds.has(candidate.id)).length);
   // A down provider will not recover mid-loop, so stop after 2 consecutive
   // batch failures instead of spinning through every remaining batch.
   let consecutiveFailures = 0;
@@ -997,34 +1132,40 @@ async function translateMissingTranslations(
     const batch = missing.slice(index, index + VOCABULARY_TRANSLATION_FALLBACK_CHUNK_SIZE);
     let content: string;
     try {
-      const response = await createChatCompletion([
+      const response = await telemetry.measure("repair", batch.length, () => createChatCompletion([
         {
           role: "system",
-          content: "Traduza cada item para português brasileiro. Responda somente JSON válido: um array com objetos {id, translation}. Preserve cada id exatamente."
+          content: `Traduza o lemma de cada item para ${pedagogicalLanguageName(nativeLanguageCode)}, como entrada de dicionário. Preserve a forma gramatical do lemma: verbo no infinitivo deve ter tradução no infinitivo, substantivo singular deve ter tradução no singular. O contexto serve APENAS para desambiguar o significado; não traduza a forma conjugada presente na frase. Exemplos em português: deber → dever (não devo), go → ir (não fui), work → trabalhar (não trabalhei). Responda somente JSON válido: um array com objetos {id, translation}. Preserve cada id exatamente. Para itens com canonicalRepair=true, a análise anterior está ausente: use text e o token <target> no contexto para identificar o lemma canônico de dicionário e sua classe gramatical; devolva {id, lemma, translation, part_of_speech}. Não traduza a flexão como lemma. Exemplo: bought no contexto de compra → lemma buy, translation comprar, part_of_speech verb. found pode ser find (encontrar) ou found (fundar), conforme contexto. Para demais itens, preserve o lemma informado e devolva somente {id, translation}.`
         },
-        { role: "user", content: `Idioma: ${language}\nItens: ${JSON.stringify(batch.map((candidate) => ({ id: candidate.id, text: candidate.text, context: candidate.context })))}` }
-      ], { temperature: 0, maxTokens: 800, timeoutMs: 15_000, disableThinking: true });
+        { role: "user", content: `Idioma: ${language}\nItens: ${JSON.stringify(batch.map((candidate) => ({ id: candidate.id, lemma: analyses[candidate.id].lemma, context: candidate.context, ...(canonicalRepairIds.has(candidate.id) ? { text: candidate.text, canonicalRepair: true } : {}) })))}` }
+      ], { temperature: 0, maxTokens: 800, operation: "vocabulary.repair", timeoutMs: 15_000, disableThinking: true }));
       content = response.content;
       consecutiveFailures = 0;
-    } catch (error) {
+    } catch {
       consecutiveFailures += 1;
-      console.error(`Translation fallback failed for ${batch.length} candidate(s) in ${language}.`, error);
+      telemetry.count("repair_unavailable");
+      console.error("vocabulary_repair_unavailable");
       if (consecutiveFailures >= 2) {
-        console.error(`Aborting remaining translation fallback batches in ${language} after consecutive failures.`);
+        console.error("vocabulary_repair_aborted");
         break;
       }
       continue;
     }
     const allowedIds = new Set(batch.map((candidate) => candidate.id));
-    for (const [id, translation] of Object.entries(parseTranslationItems(content, allowedIds))) {
+    for (const [id, proposal] of Object.entries(parseTranslationItems(content, allowedIds, telemetry))) {
       const analysis = analyses[id];
-      if (analysis && !analysis.translation) analysis.translation = translation;
+      if (!analysis || analysis.translation) continue;
+      if (canonicalRepairIds.has(id)) {
+        // A translation-only response cannot establish a missing canonical analysis.
+        if (!proposal.lemma || !proposal.partOfSpeech || knownLemmas.has(proposal.lemma)) continue;
+        Object.assign(analysis, proposal);
+      } else analysis.translation = proposal.translation;
     }
   }
 }
 
-function parseTranslationItems(content: string, allowedIds: Set<string>) {
-  const result: Record<string, string> = {};
+function parseTranslationItems(content: string, allowedIds: Set<string>, telemetry?: VocabularyTelemetry) {
+  const result: Record<string, { translation: string; lemma?: string; partOfSpeech?: string }> = {};
   try {
     const match = content.match(/\[[\s\S]*\]/);
     const parsed = JSON.parse(match?.[0] ?? "[]") as unknown;
@@ -1034,59 +1175,25 @@ function parseTranslationItems(content: string, allowedIds: Set<string>) {
       const item = value as Record<string, unknown>;
       if (typeof item.id !== "string" || !allowedIds.has(item.id)) continue;
       const translation = typeof item.translation === "string" ? item.translation.trim() : "";
-      if (translation) result[item.id] = translation;
+      if (translation) result[item.id] = {
+        translation,
+        ...(typeof item.lemma === "string" && normalizeVocabularySpelling(item.lemma) ? { lemma: normalizeVocabularySpelling(item.lemma) } : {}),
+        ...(typeof item.part_of_speech === "string" && item.part_of_speech.trim() ? { partOfSpeech: item.part_of_speech.trim() } : {})
+      };
     }
-  } catch (error) {
-    console.error("Translation fallback response could not be parsed.", error);
+  } catch {
+    telemetry?.count("repair_parse_failure");
+    console.error("vocabulary_repair_parse_failure");
   }
   return result;
 }
 
-const IRREGULAR_LEMMAS = normalizeIrregularLemmas({
-  en: { went: "go", gone: "go", was: "be", were: "be", been: "be", did: "do", done: "do", had: "have", made: "make" },
-  pt: {
-    fui: "ir", foi: "ir", fomos: "ir", foram: "ir", vou: "ir", vai: "ir", vamos: "ir", vão: "ir",
-    sou: "ser", somos: "ser", são: "ser", era: "ser", eram: "ser",
-    tive: "ter", teve: "ter", tivemos: "ter", tiveram: "ter"
-  },
-  es: { fui: "ir", fue: "ir", fuimos: "ir", fueron: "ir", voy: "ir", va: "ir", vamos: "ir", van: "ir" },
-  fr: { étais: "être", était: "être", étions: "être", étaient: "être" },
-  it: { sono: "essere", era: "essere", erano: "essere", siamo: "essere" }
-});
-
-// Keys and lemmas are stored normalized so lookups stay diacritic-insensitive.
-function normalizeIrregularLemmas(value: Record<string, Record<string, string>>) {
-  return Object.fromEntries(
-    Object.entries(value).map(([code, forms]) => [
-      code,
-      Object.fromEntries(Object.entries(forms).map(([form, lemma]) => [normalizeVocabularyToken(form), normalizeVocabularyToken(lemma)]))
-    ])
-  );
+function surfaceUseAt(occurrences: ReturnType<typeof extractVocabularyOccurrences>, context: NonNullable<Awaited<ReturnType<typeof getConversation>>>, boundary: "first" | "last") {
+  const ids = new Set(occurrences.map(occurrence => occurrence.messageId));
+  const times = context.messages.filter(message => ids.has(message.id)).map(message => message.fields.created_at).filter((value): value is string => Boolean(value)).sort();
+  return (boundary === "first" ? times[0] : times.at(-1)) || context.conversation.fields.ended_at || context.conversation.fields.started_at;
 }
 
-export function fallbackVocabularyLemma(value: string, language: string) {
-  const word = normalizeVocabularyToken(value);
-  const code = language.toLowerCase().split(/[-_]/)[0];
-  if (IRREGULAR_LEMMAS[code]?.[word]) return IRREGULAR_LEMMAS[code][word];
-  if (code === "en") {
-    if (word.length > 5 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
-    if (word.length > 5 && word.endsWith("ing")) return undoubleFinalConsonant(word.slice(0, -3));
-    if (word.length > 4 && word.endsWith("ed")) return undoubleFinalConsonant(word.slice(0, -2));
-    if (word.length > 4 && word.endsWith("es")) return word.slice(0, -2);
-    if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
-  }
-  if (code === "es") {
-    if (word.endsWith("ando") && word.length > 5) return `${word.slice(0, -4)}ar`;
-    if (word.endsWith("iendo") && word.length > 6) return `${word.slice(0, -5)}er`;
-  }
-  if (code === "fr" && word.endsWith("ant") && word.length > 4) return `${word.slice(0, -3)}er`;
-  if (code === "it" && word.endsWith("ando") && word.length > 5) return `${word.slice(0, -4)}are`;
-  if (code === "it" && word.endsWith("endo") && word.length > 5) return `${word.slice(0, -4)}ere`;
-  return word;
-}
-
-function undoubleFinalConsonant(value: string) {
-  const last = value.at(-1);
-  const previous = value.at(-2);
-  return last && last === previous && !/[aeiou]/.test(last) ? value.slice(0, -1) : value;
+function latestSurfaceUseAt(occurrences: ReturnType<typeof extractVocabularyOccurrences>, context: NonNullable<Awaited<ReturnType<typeof getConversation>>>) {
+  return surfaceUseAt(occurrences, context, "last");
 }

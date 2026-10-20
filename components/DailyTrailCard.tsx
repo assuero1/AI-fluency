@@ -1,4 +1,5 @@
 "use client";
+import { useUiLanguage } from "./LanguageProvider";
 
 import Link from "next/link";
 import { Check, ChevronRight } from "lucide-react";
@@ -17,6 +18,7 @@ type DailyTrailCardProps = {
 };
 
 export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardProps) {
+  const { t } = useUiLanguage();
   const newWordsDone = Boolean(trail?.newWordsDone);
   const conversationDone = Boolean(trail?.conversationDone);
   const reviewDone = Boolean(trail?.reviewDone);
@@ -38,8 +40,8 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
     {
       id: "new-words",
       stepNumber: 1,
-      title: "Palavras Novas",
-      hint: "Unboxing & Adoção",
+      title: t("home.trailNewWords"),
+      hint: t("home.unbox"),
       talkitoIcon: "sparkles",
       tone: "palavras",
       done: newWordsDone,
@@ -49,8 +51,8 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
     {
       id: "conversation",
       stepNumber: 2,
-      title: "Conversar com IA",
-      hint: "Caça a Palavras",
+      title: t("home.talkAI"),
+      hint: t("home.hunt"),
       talkitoIcon: "listening-bubble",
       tone: "chat",
       done: conversationDone,
@@ -60,8 +62,8 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
     {
       id: "review",
       stepNumber: 3,
-      title: "Revisão Inteligente",
-      hint: "Combos em Chamas",
+      title: t("home.trailReview"),
+      hint: t("home.combos"),
       talkitoIcon: "brain",
       tone: "brand",
       done: reviewDone,
@@ -71,13 +73,13 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
   ];
 
   return (
-    <section aria-label="Trilha do Dia" className="section daily-trail-card">
+    <section aria-label={t("home.trailTitle")} className="section daily-trail-card">
       <div className="top-row">
         <div>
-          <h2 className="section-title">Trilha do Dia</h2>
+          <h2 className="section-title">{t("home.trailTitle")}</h2>
         </div>
         <Pill
-          aria-label={`${completedCount} de 3 etapas concluídas`}
+          aria-label={t("wu.achievements.progress", { current: String(completedCount), target: "3" })}
           className="trail-progress-badge"
           tone={allComplete ? "primary" : "default"}
         >
@@ -92,7 +94,7 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
       </div>
 
       <div
-        aria-label={`${completedCount} de 3 etapas concluídas`}
+        aria-label={t("wu.achievements.progress", { current: String(completedCount), target: "3" })}
         aria-valuemax={3}
         aria-valuemin={0}
         aria-valuenow={completedCount}
@@ -107,8 +109,8 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
 
       <p className="row-meta">
         {allComplete
-          ? "Parabéns! Você completou o ciclo de retenção hoje."
-          : "Complete o ciclo virtuoso: Novas → Chat → Revisão"}
+          ? t("home.cycleDone")
+          : t("home.completeCycle")}
       </p>
 
       <ol className="trail-step-list">
@@ -127,13 +129,13 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
                   <span className={`trail-step-title${step.done ? " done-text" : ""}`}>
                     {step.title}
                   </span>
-                  <span className="trail-step-badge">Passo {step.stepNumber}</span>
+                  <span className="trail-step-badge">{t('home.step', { step: String(step.stepNumber) })}</span>
                 </div>
                 <span className="trail-step-hint">{step.hint}</span>
               </div>
               {step.done ? (
-                <span className="trail-step-done-pill" title="Concluído">
-                  <Check aria-hidden="true" size={13} /> Concluído
+                <span className="trail-step-done-pill" title={t("home.done")}>
+                  <Check aria-hidden="true" size={13} /> {t("home.done")}
                 </span>
               ) : (
                 <ChevronRight aria-hidden="true" size={18} className="trail-step-arrow" />
@@ -145,7 +147,7 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
             <li key={step.id} className="trail-step-item">
               {step.href ? (
                 <Link
-                  aria-label={`${step.title} — ${step.done ? "Concluído" : "Pendente"}`}
+                  aria-label={t(step.done ? 'home.completedStep' : 'home.pendingStep', { label: step.title })}
                   className={`trail-step-action${step.done ? " step-done" : ""}`}
                   href={step.href}
                 >
@@ -153,7 +155,7 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
                 </Link>
               ) : (
                 <button
-                  aria-label={`${step.title} — ${step.done ? "Concluído" : "Pendente"}`}
+                  aria-label={t(step.done ? 'home.completedStep' : 'home.pendingStep', { label: step.title })}
                   className={`trail-step-action${step.done ? " step-done" : ""}`}
                   onClick={step.action ?? undefined}
                   type="button"

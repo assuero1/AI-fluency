@@ -1,5 +1,5 @@
 import { jsonError, jsonOk } from "@/lib/api/responses";
-import { getAiStatus } from "@/lib/ai/config";
+import { getAiConfig, getAiStatus } from "@/lib/ai/config";
 import { saveModelOverride } from "@/lib/ai/model-settings";
 import { TeableConfigError, TeableRequestError } from "@/lib/supabase/client";
 
@@ -8,6 +8,10 @@ export async function PUT(request: Request) {
   const chatModel = typeof body?.chatModel === "string" ? body.chatModel.trim() : "";
   if (!chatModel) {
     return jsonError("Informe um modelo válido.", 400);
+  }
+
+  if ((await getAiConfig()).modelSelection === "env") {
+    return jsonError("O modelo de IA é definido pelas variáveis do servidor.", 409);
   }
 
   try {

@@ -8,7 +8,8 @@ const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 describe("accessibility contracts", () => {
   it("keeps browser zoom enabled and provides a skip link", () => {
     expect(read("app/layout.tsx")).not.toContain("maximumScale");
-    expect(read("components/AppShell.tsx")).toContain("Pular para o conteúdo");
+    expect(read("components/AppShell.tsx")).toContain("<SkipLink");
+    expect(read("components/SkipLink.tsx")).toContain("href=\"#main-content\"");
     expect(read("components/AppShell.tsx")).toContain('id="main-content"');
   });
 
@@ -33,13 +34,13 @@ describe("accessibility contracts", () => {
     expect(dialog).toContain('aria-modal="true"');
   });
 
-  it("offers an accessible Portuguese translation on every chat message", () => {
+  it("offers an accessible native-language translation on every chat message", () => {
     const chat = read("components/ChatConversation.tsx");
     const translation = read("components/TranslationButton.tsx");
     expect(chat.match(/<TranslationButton/g)).toHaveLength(2);
     expect(translation).toContain('aria-expanded=');
     expect(translation).toContain('aria-live="polite"');
-    expect(translation).toContain('lang="pt-BR"');
+    expect(translation).toContain('lang={locale}');
   });
 
   it("move o calendário para o perfil e expõe a aba Novas", () => {

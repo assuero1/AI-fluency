@@ -58,10 +58,32 @@ export async function extractAudioData(
   };
 }
 
+/**
+ * O Kokoro encerra a geração no fim da última palavra de forma abrupta em
+ * algumas vozes (ef_dora, pf_dora): o fonema final é truncado e o corte é
+ * audível. Encerrar o texto com ". ..." faz o modelo renderizar a pausa e
+ * completar o decaimento natural da fala — o trimmer do endpoint corta
+ * apenas silêncio. Vozes af_heart já terminam bem e ganham ar morto com a
+ * pausa, então ficam fora de tailPauseLanguages.
+ */
+export function applyTerminalTailPause(
+  text: string,
+  language: string,
+  tailPauseLanguages: ReadonlySet<string>
+): string {
+  if (!tailPauseLanguages.has(language)) return text;
+  const value = text.trim();
+  if (!value) return text;
+  if (/(?:\.\s*){3}["'”’)\]」』]*$|…$/u.test(value)) return value;
+  if (/[.!?。！？।][\s"'”’)\]」』]*$/u.test(value)) return `${value} ...`;
+  if (/[,;:]$/u.test(value)) return `${value.slice(0, -1)}. ...`;
+  return `${value}. ...`;
+}
+
 export function buildDeepInfraKokoroPayload(input: string, options?: SynthesisRequestOptions) {
   const config = getDeepInfraKokoroConfig();
   const language = normalizeSpeechLanguage(options?.languageCode) as keyof typeof config.voicesByLanguage;
-  const text = input.trim();
+  const text = applyTerminalTailPause(input, language, config.tailPauseLanguages);
   const outputFormat = (options?.format || config.outputFormat).toLowerCase();
   const voice = options?.voice || config.voicesByLanguage[language] || config.defaultVoice;
 
@@ -136,7 +158,7 @@ export async function synthesizeDeepInfraKokoroSpeech(
     },
     body: JSON.stringify(payload),
     cache: "no-store",
-    signal: AbortSignal.timeout(config.requestTimeoutMs)
+    signal: AbortSignal.timeout(options?.timeoutMs ? Math.min(options.timeoutMs, config.requestTimeoutMs) : config.requestTimeoutMs)
   });
 
   const contentType = response.headers.get("content-type") ?? "";
@@ -199,8 +221,12 @@ export async function streamDeepInfraKokoroSpeech(
     throw await parseErrorResponse(response, contentType);
   }
 
-  const isBinary = isBinaryContentType(contentType);
-  const finalContentType = isBinary && contentType.startsWith("audio/") ? contentType : `audio/${outputFormat}`;
+  // The native Kokoro endpoint sends raw audio bytes for stream:true, but can
+  // label them text/event-stream. They are not SSE records or a JSON envelope.
+  const isBinary = isBinaryContentType(contentType) || contentType.split(";")[0].trim().toLowerCase() === "text/event-stream";
+  const fallbackContentType = outputFormat === "opus" ? "audio/ogg; codecs=opus"
+    : outputFormat === "mp3" ? "audio/mpeg" : `audio/${outputFormat}`;
+  const finalContentType = contentType.startsWith("audio/") ? contentType : fallbackContentType;
 
   if (isBinary && response.body) {
     return {

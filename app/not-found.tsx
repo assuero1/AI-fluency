@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { getServerUi } from "@/components/server-ui";
 
-export default function NotFoundPage() {
+export default async function NotFoundPage() {
+  const { t } = await getServerUi();
   return (
     <AppShell noNav section="neutral">
       <div className="app-error">
-        <h1 className="title">Página não encontrada</h1>
-        <p className="subtitle">O endereço que você tentou abrir não existe ou foi movido.</p>
-        <Link className="green-button" href="/">Voltar ao início</Link>
+        <h1 className="title">{t('wu.notice.pageMissing')}</h1>
+        <p className="subtitle">{t('wu.notice.pageMissingHint')}</p>
+        <Link className="green-button" href="/">{t('common.homeBack')}</Link>
       </div>
     </AppShell>
   );

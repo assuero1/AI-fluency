@@ -158,6 +158,15 @@ describe("conversation teacher", () => {
     expect(result.assistantMessage.fields.text).toContain("I'd like a coffee");
   });
 
+  it("remove emojis da pergunta e da resposta do professor", async () => {
+    createChatCompletion.mockResolvedValue({ content: "Ótima pergunta 😀!", tokensUsed: 8 });
+
+    const result = await sendTeacherMessage("conv-1", "Como digo isso? 👋");
+
+    expect(result.userMessage.fields.text).toBe("Como digo isso?");
+    expect(result.assistantMessage.fields.text).toBe("Ótima pergunta!");
+  });
+
   it("includes language, level, topic, interaction mode and practice context in the system prompt", async () => {
     await sendTeacherMessage("conv-1", "Qual é a forma natural?", "client-id-456");
 
@@ -228,4 +237,16 @@ describe("conversation teacher", () => {
     expect(prompt).toContain("professor de idiomas auxiliar");
     expect(prompt).toContain("Responda em português brasileiro");
   });
+});
+
+ it.each([['es', 'espanhol'], ['en', 'inglês']] as const)('teacher follows the %s snapshot', (native, name) => {
+  const prompt = buildTeacherSystemPrompt({ ...context, practiceMessages: context.messages, conversation: { ...conversation, fields: { ...conversation.fields, native_language_code: native, content_contract_version: 2, target_language_code: 'en' } } });
+  expect(prompt).toContain(`Responda em ${name};`);
+  expect(prompt).not.toContain('Responda em português brasileiro;');
+});
+
+it.each([['ja', 'romaji', 'es'], ['zh', 'pinyin', 'en'], ['hi', 'devanágari', 'pt-BR']] as const)('keeps %s examples in target script while adding pronunciation', (target, pronunciation, native) => {
+  const prompt = buildTeacherSystemPrompt({ ...context, practiceMessages: context.messages, conversation: { ...conversation, fields: { ...conversation.fields, native_language_code:native, content_contract_version:2, target_language_code:target } } });
+  expect(prompt).toContain(pronunciation);
+  expect(prompt).toContain('não substitua');
 });

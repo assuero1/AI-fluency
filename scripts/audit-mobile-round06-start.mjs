@@ -1,0 +1,65 @@
+// Round 06 only. Reads only its synthetic identity; candidates can credit its known senses.
+import fs from 'node:fs';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { createClient } from '@supabase/supabase-js';
+import ts from 'typescript';
+import { readEnv, required, assertQaEnvironment } from './qa-env.mjs';
+
+const flags = new Set(['--phase', '--deployment', '--conversation', '--env']);
+const options = {};
+for (let i = 2; i < process.argv.length; i += 2) {
+  const flag = process.argv[i];
+  const value = process.argv[i + 1];
+  if (!flags.has(flag) || options[flag] !== undefined || !value || value.startsWith('--')) throw new Error('Expected unique --phase baseline|after --deployment URL --conversation UUID [--env PATH].');
+  options[flag] = value;
+}
+if (!['baseline', 'after'].includes(options['--phase'])) throw new Error('--phase baseline|after is required.');
+const deployment = new URL(options['--deployment']);
+if (deployment.protocol !== 'https:' || deployment.username || deployment.password || deployment.search || deployment.hash || deployment.pathname !== '/') throw new Error('--deployment must be an explicit HTTPS origin.');
+if (deployment.origin !== 'https://talkito-mu.vercel.app') throw new Error('Only the established Talkito production origin is allowed for this synthetic probe.');
+const conversationId = options['--conversation'];
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId ?? '')) throw new Error('--conversation UUID is required.');
+const outputDir = path.resolve('docs/verification/auditoria-integral/evidencias/rodada06-mobile');
+const manifest = JSON.parse(fs.readFileSync(path.join(outputDir, 'fixture-manifest.json'), 'utf8'));
+const credentials = JSON.parse(fs.readFileSync('/private/tmp/talkito-mobile-round06-credentials.json', 'utf8'));
+const expectedRunId = manifest.runId;
+if (!/^mobile-round06-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(expectedRunId ?? '')) throw new Error('Invalid round 06 manifest run ID.');
+const projectRef = 'wrxnyfjqpniaucjdkobc';
+if (manifest.runId !== expectedRunId || credentials.runId !== expectedRunId || credentials.email !== `${expectedRunId}@example.com` || manifest.projectRef !== projectRef || !manifest.authId || !manifest.userId || !manifest.ready || manifest.cleanup !== 'pending') throw new Error('Round 06 exclusive fixture marker mismatch.');
+const env = readEnv(options['--env'] ?? '.env.qa.local');
+assertQaEnvironment(env);
+if (new URL(required(env, 'SUPABASE_URL')).hostname !== `${projectRef}.supabase.co`) throw new Error('Unexpected Supabase project.');
+const client = createClient(env.SUPABASE_URL, required(env, 'SUPABASE_ANON_KEY', ['NEXT_PUBLIC_SUPABASE_ANON_KEY']), { auth: { persistSession: false, autoRefreshToken: false } });
+const unwrap = (result, label) => { if (result.error) throw new Error(`${label}: ${result.error.message}`); return result.data; };
+const login = unwrap(await client.auth.signInWithPassword({ email: credentials.email, password: credentials.password }), 'Synthetic login');
+const identity = unwrap(await client.auth.getUser(), 'Validate authenticated identity').user;
+if (identity.id !== manifest.authId || identity.email !== credentials.email || identity.user_metadata?.audit_run_id !== expectedRunId) throw new Error('Authenticated identity ownership mismatch.');
+const ownUser = unwrap(await client.from('users').select('id,auth_user_id').eq('auth_user_id', identity.id).single(), 'Read RLS synthetic user');
+if (ownUser.id !== manifest.userId) throw new Error('Public fixture user mismatch.');
+const ownConversation = unwrap(await client.from('conversations').select('id,user_id,status').eq('id', conversationId).eq('user_id', manifest.userId).single(), 'Check conversation ownership using RLS');
+if (ownConversation.user_id !== manifest.userId || ownConversation.status !== 'completed') throw new Error('Expected exclusively owned completed conversation.');
+const stamp = `controlled-start-${options['--phase']}-${new Date().toISOString().replaceAll(':', '-')}`;
+const evidence = { runId: expectedRunId, phase: options['--phase'], deployment: deployment.origin, conversationId, startedAt: new Date().toISOString(), caveat: 'First sample is first-in-series, not proven server/process/cache cold. Candidates may idempotently credit known senses of this fixture.', samples: [] };
+const save = () => fs.writeFileSync(path.join(outputDir, `ai-probes-${stamp}.json`), `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
+async function request(relative, method = 'GET', body) {
+  const start = performance.now();
+  const response = await fetch(new URL(relative, deployment), { method, headers: { Authorization: `Bearer ${login.session.access_token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), redirect: 'error', signal: AbortSignal.timeout(180_000) });
+  const raw = await response.text();
+  const result = { status: response.status, durationMs: Math.round(performance.now() - start), serverTiming: response.headers.get('server-timing'), vercelId: response.headers.get('x-vercel-id'), vercelCache: response.headers.get('x-vercel-cache'), vocabularyTrace: response.headers.get('x-vocabulary-trace'), vocabularyTraceId: response.headers.get('x-vocabulary-trace-id'), raw };
+  let json;
+  try { json = JSON.parse(raw); } catch { throw new Error(`Non-JSON response (${response.status}); stop without storing potentially unrelated deployment response.`); }
+  if (!response.ok || json.ok === false) { evidence.samples.push({ endpoint: relative, ...result }); save(); throw new Error(`Probe failed (${response.status}); see isolated evidence.`); }
+  return { result, json };
+}
+const endpoint = '/api/conversations/start';
+evidence.requestBody = { mode: 'free_conversation', interactionMode: 'conversation', targetUserMessageCount: 2, vocabularyModel: 'surface-v1' };
+const { result, json } = await request(endpoint, 'POST', evidence.requestBody);
+evidence.samples.push({ endpoint, ...result });
+const newId = json.conversation?.id;
+if (!newId) throw new Error('No owned new conversation ID');
+const created = unwrap(await client.from('conversations').select('id,user_id').eq('id', newId).eq('user_id', manifest.userId).single(), 'Validate own new conversation');
+evidence.sessions = unwrap(await client.from('practice_sessions').select('id,conversation_id,configuration_json').eq('conversation_id', created.id).eq('user_id', manifest.userId), 'Inspect own new configuration');
+evidence.finishedAt = new Date().toISOString();
+save();
+console.log(JSON.stringify({ runId: expectedRunId, status: result.status, durationMs: result.durationMs, conversationId: newId, sessions: evidence.sessions }));

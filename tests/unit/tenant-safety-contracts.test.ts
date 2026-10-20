@@ -23,7 +23,7 @@ describe("tenant safety contracts", () => {
 
   it("rate-limits expensive API routes in the middleware with Retry-After", () => {
     const middleware = read("lib/supabase/middleware.ts");
-    expect(middleware).toContain('matchApiRateLimitRule(pathname)');
+    expect(middleware).toContain('matchApiRateLimitRule(pathname, request.method)');
     expect(middleware).toContain("checkRateLimit(");
     expect(middleware).toContain('"Retry-After"');
     expect(middleware).toContain("status: 429");

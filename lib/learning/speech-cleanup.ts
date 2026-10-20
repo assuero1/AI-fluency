@@ -30,7 +30,7 @@ export async function cleanupSpeechTranscript(rawText: string, languageCode: str
         role: "user",
         content: `Idioma do texto: ${cleanupLanguageNames[languageCode?.toLowerCase() ?? ""] ?? "inglês"}\nTexto ditado:\n${raw}`
       }
-    ], { temperature: 0, maxTokens: Math.max(120, raw.length * 2), timeoutMs: 3000, disableThinking: true });
+    ], { temperature: 0, maxTokens: Math.max(120, raw.length * 2), operation: "speech.cleanup", timeoutMs: 3000, disableThinking: true });
 
     const cleaned = ai.content.trim();
     if (!cleaned || divergesFromRaw(raw, cleaned)) return raw;

@@ -1,10 +1,10 @@
 import { AppShell } from "@/components/AppShell";
-import { LoadingScene } from "@/components/LoadingScene";
+import { LocalizedLoadingScene } from "@/components/LocalizedLoadingScene";
 
 export default function Loading() {
   return (
     <AppShell noNav>
-      <LoadingScene moment="enter" palette="brand" title="Carregando sua prática" />
+      <LocalizedLoadingScene moment="enter" palette="brand" message="wu.notice.loadingPractice" />
     </AppShell>
   );
 }

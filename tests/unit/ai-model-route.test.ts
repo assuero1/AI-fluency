@@ -24,6 +24,7 @@ function putRequest(body: unknown) {
 
 describe("PUT /api/settings/ai/model", () => {
   beforeEach(() => {
+    vi.stubEnv("AI_MODEL_SOURCE", "settings");
     vi.stubEnv("AI_PROVIDER", "deepseek");
     vi.stubEnv("AI_BASE_URL", "https://api.deepseek.com/v1");
     vi.stubEnv("AI_API_KEY", "sk-test-key-1234");
@@ -35,6 +36,15 @@ describe("PUT /api/settings/ai/model", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it("blocks model writes when env controls selection", async () => {
+    vi.stubEnv("AI_MODEL_SOURCE", "env");
+    const response = await PUT(putRequest({ chatModel: "new-model" }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: "O modelo de IA é definido pelas variáveis do servidor." });
+    expect(mocks.saveModelOverride).not.toHaveBeenCalled();
+    expect(mocks.getActiveModelOverride).not.toHaveBeenCalled();
   });
 
   it("returns 400 for an empty model", async () => {

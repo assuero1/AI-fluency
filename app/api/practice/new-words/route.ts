@@ -5,13 +5,14 @@ import { after } from "next/server";
 export async function GET() {
   try {
     const activeSession = await getActiveNewWordsPractice();
+    if (activeSession?.preparing) after(() => generateNewWordsDeck(activeSession.sessionId).catch(() => undefined));
     return jsonOk({ ok: true, activeSession });
   } catch (error) { return handleApiError(error); }
 }
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json().catch(() => ({})) as { count?: unknown };
+    const body = await request.json().catch(() => ({})) as { count?: unknown; vocabularyLearningPolicy?: unknown };
     // Responde na hora com a sessão em "preparing": a geração por IA (15–40s)
     // não pode mais ficar na requisição — era o que estourava o timeout do proxy.
     const result = await startNewWordsPractice(body);

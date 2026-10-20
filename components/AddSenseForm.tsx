@@ -1,4 +1,5 @@
 "use client";
+import { useLearningFetch, useUiLanguage } from "./LanguageProvider";
 
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
@@ -9,6 +10,8 @@ type AddSenseFormProps = {
 };
 
 export function AddSenseForm({ wordId }: AddSenseFormProps) {
+  const { t, nativeLanguageCode } = useUiLanguage();
+  const fetch = useLearningFetch();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [translation, setTranslation] = useState("");
@@ -38,14 +41,14 @@ export function AddSenseForm({ wordId }: AddSenseFormProps) {
         })
       });
       const data = await response.json() as { ok?: boolean; error?: string };
-      if (!response.ok || !data.ok) throw new Error(data.error ?? "Não foi possível adicionar o significado.");
+      if (!response.ok || !data.ok) throw new Error(data.error ?? t('wu.senses.saveFailed'));
       setTranslation("");
       setPartOfSpeech("");
       setExampleSentence("");
       setOpen(false);
       router.refresh();
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Não foi possível adicionar o significado.");
+      setError(submitError instanceof Error ? submitError.message : t('wu.senses.saveFailed'));
     } finally {
       setBusy(false);
     }
@@ -54,7 +57,7 @@ export function AddSenseForm({ wordId }: AddSenseFormProps) {
   if (!open) {
     return (
       <button className="outline-button full-button" onClick={() => setOpen(true)} type="button">
-        <Plus aria-hidden="true" size={18} /> Adicionar significado
+        <Plus aria-hidden="true" size={18} /> {t('wu.senses.add')}
       </button>
     );
   }
@@ -62,48 +65,48 @@ export function AddSenseForm({ wordId }: AddSenseFormProps) {
   return (
     <form className="add-sense-form" onSubmit={submit}>
       <div>
-        <label className="field-label" htmlFor="add-sense-translation">Novo significado em português</label>
+        <label className="field-label" htmlFor="add-sense-translation">{t('wu.senses.newInNative', { language: t(`language.${nativeLanguageCode}`) })}</label>
         <input
           autoComplete="off"
           className="field-input"
           id="add-sense-translation"
           maxLength={200}
           onChange={(event) => setTranslation(event.target.value)}
-          placeholder="Ex.: banco (instituição financeira)"
+          placeholder={t('wu.senses.exampleNative')}
           ref={translationRef}
           required
           value={translation}
         />
       </div>
       <div>
-        <label className="field-label" htmlFor="add-sense-pos">Classe gramatical (opcional)</label>
+        <label className="field-label" htmlFor="add-sense-pos">{t('wu.senses.partOfSpeech')}</label>
         <input
           autoComplete="off"
           className="field-input"
           id="add-sense-pos"
           maxLength={60}
           onChange={(event) => setPartOfSpeech(event.target.value)}
-          placeholder="Ex.: substantivo"
+          placeholder={t('wu.senses.examplePos')}
           value={partOfSpeech}
         />
       </div>
       <div>
-        <label className="field-label" htmlFor="add-sense-example">Frase de exemplo (opcional)</label>
+        <label className="field-label" htmlFor="add-sense-example">{t('wu.senses.exampleSentence')}</label>
         <input
           autoComplete="off"
           className="field-input"
           id="add-sense-example"
           maxLength={300}
           onChange={(event) => setExampleSentence(event.target.value)}
-          placeholder="Ex.: El banco cierra a las dos."
+          placeholder={t('wu.senses.examplePhrase')}
           value={exampleSentence}
         />
       </div>
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
       <div className="modal-actions">
-        <button className="outline-button" disabled={busy} onClick={() => { setOpen(false); setError(""); }} type="button">Cancelar</button>
+        <button className="outline-button" disabled={busy} onClick={() => { setOpen(false); setError(""); }} type="button">{t('common.cancel')}</button>
         <button className="green-button" disabled={busy || !translation.trim()} type="submit">
-          {busy ? <Loader2 aria-hidden="true" className="animate-spin" size={18} /> : <Plus aria-hidden="true" size={18} />} Salvar significado
+          {busy ? <Loader2 aria-hidden="true" className="animate-spin" size={18} /> : <Plus aria-hidden="true" size={18} />} {t('wu.senses.save')}
         </button>
       </div>
     </form>

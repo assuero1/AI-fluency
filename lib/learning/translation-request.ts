@@ -6,6 +6,8 @@ type TranslationResponse = {
 
 type TranslationRequestOptions = {
   fetcher?: typeof fetch;
+  conversationId?: string;
+  messageId?: string;
   retryDelayMs?: number;
   timeoutMs?: number;
 };
@@ -37,7 +39,7 @@ export async function requestTranslation(
       const response = await fetcher("/api/translate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, sourceLanguage }),
+        body: JSON.stringify({ text, sourceLanguage, ...(options.conversationId ? { conversationId: options.conversationId } : {}), ...(options.messageId ? { messageId: options.messageId } : {}) }),
         signal: controller.signal
       });
       const data = await readTranslationResponse(response);

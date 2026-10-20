@@ -1,3 +1,4 @@
+vi.mock("@/lib/ai/content-safety", async () => ({ ...await vi.importActual("@/lib/ai/content-safety"), assertContentSafe: vi.fn(), withContentSafetyPolicy: (messages: unknown) => messages }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getActiveModelOverride = vi.hoisted(() => vi.fn());
@@ -65,6 +66,30 @@ describe("DeepInfra AI provider configuration", () => {
     expect(config.chatModel).toBe("deepseek-ai/DeepSeek-R1");
   });
 
+  it("exposes service tier from DEEPINFRA_AI_SERVICE_TIER and validates it", async () => {
+    vi.stubEnv("DEEPINFRA_AI_SERVICE_TIER", "priority");
+    const config = await getAiConfig();
+    expect(config.serviceTier).toBe("priority");
+
+    const status = await getAiStatus();
+    expect(status.serviceTier).toBe("priority");
+
+    vi.stubEnv("DEEPINFRA_AI_SERVICE_TIER", "turbo");
+    await expect(getAiConfig()).rejects.toThrow(
+      "DEEPINFRA_AI_SERVICE_TIER must be one of: default, priority, flex."
+    );
+  });
+
+  it("omits service tier when unset or provider is not deepinfra", async () => {
+    let config = await getAiConfig();
+    expect(config.serviceTier).toBeUndefined();
+
+    vi.stubEnv("DEEPINFRA_AI_SERVICE_TIER", "priority");
+    vi.stubEnv("AI_PROVIDER", "openai");
+    config = await getAiConfig();
+    expect(config.serviceTier).toBeUndefined();
+  });
+
   it("status reports configured: true and masks key correctly", async () => {
     const status = await getAiStatus();
     expect(status.configured).toBe(true);
@@ -109,6 +134,26 @@ describe("DeepInfra chat completions & connection", () => {
     vi.unstubAllGlobals();
   });
 
+  it("logs timeout context without exposing prompts or credentials and preserves the failure", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn((_url, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    })));
+    try {
+      await expect(createChatCompletion([{ role: "user", content: "private conversation" }], {
+        operation: "chat.message", timeoutMs: 10
+      })).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(warn).toHaveBeenCalledWith("[ai-request-failure]", expect.objectContaining({
+        operation: "chat.message", model: "deepseek-ai/DeepSeek-V3", provider: "deepinfra",
+        durationMs: expect.any(Number), timeoutMs: 10, reason: "timeout", status: null
+      }));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("private conversation");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("di-token-test");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("createChatCompletion calls DeepInfra with reasoning_effort when thinking disabled", async () => {
     let capturedUrl: string | null = null;
     let capturedBody: Record<string, unknown> | null = null;
@@ -148,6 +193,47 @@ describe("DeepInfra chat completions & connection", () => {
     expect(result.provider).toBe("deepinfra");
     expect(result.model).toBe("deepseek-ai/DeepSeek-V3");
     expect(result.tokensUsed).toBe(42);
+  });
+
+  it("sends service_tier in the payload when DEEPINFRA_AI_SERVICE_TIER is set", async () => {
+    vi.stubEnv("DEEPINFRA_AI_SERVICE_TIER", "priority");
+    let capturedBody: Record<string, unknown> | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "ok" } }], usage: { total_tokens: 7 } }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      })
+    );
+
+    const result = await createChatCompletion([{ role: "user", content: "Oi" }], { disableThinking: true });
+
+    expect((capturedBody as Record<string, unknown> | null)?.service_tier).toBe("priority");
+    expect((capturedBody as Record<string, unknown> | null)?.reasoning_effort).toBe("none");
+    expect(result.content).toBe("ok");
+  });
+
+  it("does not send service_tier when DEEPINFRA_AI_SERVICE_TIER is unset", async () => {
+    let capturedBody: Record<string, unknown> | null = null;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: "ok" } }], usage: { total_tokens: 7 } }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      })
+    );
+
+    await createChatCompletion([{ role: "user", content: "Oi" }]);
+
+    expect((capturedBody as Record<string, unknown> | null)?.service_tier).toBeUndefined();
   });
 
   it("testAiConnection calls DeepInfra healthcheck successfully", async () => {

@@ -187,3 +187,9 @@ describe("route nudge element", () => {
     }
   });
 });
+
+it("localizes recognition errors without changing aborted semantics", () => {
+  expect(speechRecognitionErrorMessage("not-allowed", "en-US")).toBe("Microphone permission denied. You can still type.");
+  expect(speechRecognitionErrorMessage("no-speech", "es-ES")).toContain("No se detectó voz");
+  expect(speechRecognitionErrorMessage("aborted", "en-US")).toBeNull();
+});

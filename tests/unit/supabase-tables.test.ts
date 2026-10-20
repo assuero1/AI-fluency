@@ -24,6 +24,7 @@ const EXPECTED_KEYS: TeableTableKey[] = [
   "corrections",
   "words",
   "wordSenses",
+  "wordSenseLocalizations",
   "wordOccurrences",
   "wordUsageSummaries",
   "dailyFeedbacks",

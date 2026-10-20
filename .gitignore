@@ -3,6 +3,7 @@
 .env.*.local
 node_modules/
 .next/
+.next-dev/
 out/
 dist/
 coverage/
@@ -25,6 +26,7 @@ pnpm-debug.log*
 # SDD scratch (ledger, briefs, review packages)
 .superpowers/
 .playwright-mcp/
+supabase/.temp/
 
 # Artefatos de QA do Playwright (screenshots de verificação)
 test-results/
@@ -37,3 +39,12 @@ assets/loading-anim/*/snapshots/
 .video_agent/
 *.skill
 logo/
+.vercel
+
+# Isolated multilingual UI verification build
+/.next-native-ui/
+/.next-native-ui-verified/
+
+# Existing EAS signing credentials, local only
+/mobile/credentials.json
+/mobile/credentials/

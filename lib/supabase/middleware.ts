@@ -1,8 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
+import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { checkRateLimit, matchApiRateLimitRule } from "@/lib/api/rate-limit";
+import { parseRequestAuthentication } from "@/lib/auth/request-context";
 
-const PUBLIC_PAGES = ["/login", "/auth/callback", "/reset-password", "/offline"];
+const PUBLIC_PAGES = ["/login", "/auth/callback", "/reset-password", "/offline", "/privacidade", "/excluir-conta"];
 const PUBLIC_FILES = ["/sw.js", "/icon.svg", "/icon-192.png", "/icon-512.png", "/icon-maskable-192.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/mascot.png", "/logo-talkito.png", "/manifest.webmanifest"];
 
 export function isPublicPath(pathname: string) {
@@ -30,24 +32,41 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  const supabase = createServerClient(url, anonKey, {
-    cookies: {
-      getAll() {
-        return request.cookies.getAll();
-      },
-      setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request });
-        cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
-      }
+  const authentication = parseRequestAuthentication(request.headers.get("authorization"));
+  const { pathname } = request.nextUrl;
+  if (authentication.kind === "invalid") {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ ok: false, error: "Autorização inválida." }, { status: 401 });
     }
-  });
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+    return NextResponse.redirect(loginUrl);
+  }
+
+  const supabase = authentication.kind === "bearer"
+    ? createClient(url, anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        global: { headers: { Authorization: `Bearer ${authentication.token}` } }
+      })
+    : createServerClient(url, anonKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll(cookiesToSet) {
+            cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+            response = NextResponse.next({ request });
+            cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+          }
+        }
+      });
 
   const {
     data: { user }
-  } = await supabase.auth.getUser();
+  } = authentication.kind === "bearer"
+    ? await supabase.auth.getUser(authentication.token)
+    : await supabase.auth.getUser();
 
-  const { pathname } = request.nextUrl;
   if (!user && !isPublicPath(pathname)) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ ok: false, error: "Não autenticado." }, { status: 401 });
@@ -66,7 +85,7 @@ export async function updateSession(request: NextRequest) {
   // handler rodar. Rodo depois da verificação de auth, então a chave é o id
   // do usuário já validado — clientes não autenticados já levaram 401 acima.
   if (user && pathname.startsWith("/api/")) {
-    const rule = matchApiRateLimitRule(pathname);
+    const rule = matchApiRateLimitRule(pathname, request.method);
     if (rule) {
       const verdict = checkRateLimit(`${user.id}:${rule.name}`, rule.limitPerMinute);
       if (!verdict.allowed) {

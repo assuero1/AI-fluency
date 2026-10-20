@@ -8,6 +8,7 @@ import { ProgressiveAudio, type PlaybackState } from "@/lib/learning/progressive
 import { applyAudioRate } from "@/lib/learning/audio-policy";
 import { reportVoiceFailure, requestCaptionedSpeech } from "./voice-shared";
 import { AudioSpeedControl, useAudioRate } from "./AudioSpeedControl";
+import { useUiLanguage } from './LanguageProvider';
 
 export type MessageAudioPlayerProps = {
   text: string;
@@ -22,6 +23,7 @@ export function MessageAudioPlayer(props: MessageAudioPlayerProps) {
 }
 
 function SentencePlayer({ text, languageCode, showTranscript, preload = false }: MessageAudioPlayerProps) {
+  const { t } = useUiLanguage();
   const lines = useMemo(() => splitIntoSentences(text), [text]);
   const [state, setState] = useState<PlaybackState>({ status: "idle", index: 0, aligned: [], time: 0 });
   const player = useRef<ProgressiveAudio | null>(null);
@@ -76,9 +78,9 @@ function SentencePlayer({ text, languageCode, showTranscript, preload = false }:
     }
     player.current?.seek(Math.max(0, Math.min(lines.length - 1, state.index + delta)));
   };
-  const label = busy ? "Pausar carregamento" : state.status === "playing" ? "Pausar áudio" :
-    state.status === "paused" ? "Continuar áudio" : state.status === "ended" ? "Ouvir novamente" :
-    state.status === "error" ? "Voz indisponível. Tentar novamente" : "Ouvir mensagem";
+  const label = busy ? t('wu.misc.audioPauseLoading') : state.status === "playing" ? t('wu.misc.audioPause') :
+    state.status === "paused" ? t('wu.misc.audioResume') : state.status === "ended" ? t('wu.misc.audioReplay') :
+    state.status === "error" ? t('wu.misc.audioRetry') : t('wu.misc.audioListen');
 
   return (
     <div className="message-audio-player" onPointerEnter={() => { if (state.status === "idle") void player.current?.preload(); }} onFocus={() => { if (state.status === "idle") void player.current?.preload(); }}>
@@ -89,7 +91,7 @@ function SentencePlayer({ text, languageCode, showTranscript, preload = false }:
               {index === state.index && hasWords ? state.aligned.map((token, tokenIndex) => (
                 <span key={tokenIndex}>
                   {token.start !== undefined ? (
-                    <button type="button" className={`chat-word audio-word-button${tokenIndex === activeWord && active ? " active" : ""}`} onClick={() => player.current?.seek(index, token.start)} aria-label={`Ouvir a partir de ${token.text}`}>
+                    <button type="button" className={`chat-word audio-word-button${tokenIndex === activeWord && active ? " active" : ""}`} onClick={() => player.current?.seek(index, token.start)} aria-label={t('wu.misc.audioFrom', { word: token.text })}>
                       {token.text}
                     </button>
                   ) : token.text}{token.spaceAfter}
@@ -99,13 +101,13 @@ function SentencePlayer({ text, languageCode, showTranscript, preload = false }:
           ))}
         </div>
       ) : null}
-      {state.status === "error" ? <p className="chat-audio-error-note" role="status">Áudio indisponível agora — leia a mensagem acima.</p> : null}
+      {state.status === "error" ? <p className="chat-audio-error-note" role="status">{t('wu.misc.audioUnavailable')}</p> : null}
       <div className="line-player-controls">
-        <button aria-label={hasWords ? "Voltar 5 palavras" : "Voltar uma frase"} className="voice-icon-button" disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(-1)} type="button"><SkipBack aria-hidden="true" size={20} /></button>
+        <button aria-label={hasWords ? t('wu.misc.audioBackWords') : t('wu.misc.audioBackSentence')} className="voice-icon-button" disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(-1)} type="button"><SkipBack aria-hidden="true" size={20} /></button>
         <button aria-label={label} className={`voice-icon-button${state.status === "error" ? " audio-error" : ""}`} disabled={!lines.length} onClick={() => player.current?.toggle()} title={label} type="button">
           {busy ? <span className="audio-waveform-loader" aria-hidden="true"><span className="audio-wave-bar" /><span className="audio-wave-bar" /><span className="audio-wave-bar" /></span> : state.status === "playing" ? <Pause aria-hidden="true" size={20} /> : state.status === "ended" ? <RotateCcw aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}
         </button>
-        <button aria-label={hasWords ? "Avançar 5 palavras" : "Avançar uma frase"} className="voice-icon-button" disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(1)} type="button"><SkipForward aria-hidden="true" size={20} /></button>
+        <button aria-label={hasWords ? t('wu.misc.audioForwardWords') : t('wu.misc.audioForwardSentence')} className="voice-icon-button" disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(1)} type="button"><SkipForward aria-hidden="true" size={20} /></button>
         <AudioSpeedControl />
       </div>
     </div>

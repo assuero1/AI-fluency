@@ -1,10 +1,10 @@
 import { AppShell } from "@/components/AppShell";
-import { LoadingScene } from "@/components/LoadingScene";
+import { LocalizedLoadingScene } from "@/components/LocalizedLoadingScene";
 
 export default function Loading() {
   return (
     <AppShell section="progresso">
-      <LoadingScene moment="enter" palette="progresso" title="Carregando progresso" />
+      <LocalizedLoadingScene moment="enter" palette="progresso" message="wu.misc.loadingProgress" />
     </AppShell>
   );
 }

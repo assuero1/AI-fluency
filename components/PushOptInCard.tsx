@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Bell } from "lucide-react";
 import { IconBubble } from "./IconBubble";
+import { useLearningFetch, useUiLanguage } from "./LanguageProvider";
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = "=".repeat((4 - base64String.length % 4) % 4);
@@ -20,6 +21,8 @@ type PushOptInCardProps = {
 // (nunca no primeiro contato). O app manda no máximo 1 aviso por dia e só
 // quando a prática do dia ainda não aconteceu.
 export function PushOptInCard({ show, onDone }: PushOptInCardProps) {
+  const { t } = useUiLanguage();
+  const fetch = useLearningFetch();
   const [state, setState] = useState<"idle" | "busy" | "granted" | "denied">("idle");
 
   if (!show || typeof Notification === "undefined" || Notification.permission !== "default") return null;
@@ -30,7 +33,7 @@ export function PushOptInCard({ show, onDone }: PushOptInCardProps) {
       const permission = await Notification.requestPermission();
       if (permission !== "granted") { setState("denied"); return; }
       const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-      if (!vapidKey) throw new Error("Push não configurado.");
+      if (!vapidKey) throw new Error(t('wu.notice.pushUnavailable'));
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -50,21 +53,21 @@ export function PushOptInCard({ show, onDone }: PushOptInCardProps) {
     }
   }
 
-  return <section className="section home-today" aria-label="Lembretes de prática">
+  return <section className="section home-today" aria-label={t('notification.channel')}>
     <div className="card-heading">
       <IconBubble Icon={Bell} tone="warning" />
       <div className="row-copy">
-        <h2 className="row-title">Aviso para manter a sequência?</h2>
-        <p className="row-meta">1x por dia, só quando você ainda não praticou.</p>
+        <h2 className="row-title">{t('wu.notice.pushPrompt')}</h2>
+        <p className="row-meta">{t('wu.notice.pushHint')}</p>
       </div>
     </div>
     {state === "granted" ? (
-      <p className="row-meta text-accent">Pronto! Avisaremos amanhã, se precisar.</p>
+      <p className="row-meta text-accent">{t('wu.notice.pushGranted')}</p>
     ) : state === "denied" ? (
-      <p className="row-meta">Sem problema — você pode ativar depois no Perfil.</p>
+      <p className="row-meta">{t('wu.notice.pushDenied')}</p>
     ) : (
       <button className="green-button full-button" disabled={state === "busy"} onClick={() => void enable()} type="button">
-        <Bell aria-hidden="true" size={20} /> Quero o lembrete
+        <Bell aria-hidden="true" size={20} /> {t('wu.notice.pushAction')}
       </button>
     )}
   </section>;

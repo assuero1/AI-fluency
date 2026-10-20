@@ -5,6 +5,8 @@ import { flushConversationEventWrites, startConversation } from "@/lib/learning/
 export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    if (body.vocabularyModel !== undefined && body.vocabularyModel !== 'surface-v1') return jsonOk({ ok: false, error: 'Invalid vocabulary model.' }, { status: 400 });
+    if (body.vocabularyPolicy !== undefined && (body.vocabularyPolicy !== 'word-count-new-only-v1' || body.vocabularyModel !== 'surface-v1')) return jsonOk({ ok: false, error: 'Invalid vocabulary policy.' }, { status: 400 });
     const result = await startConversation({
       topicId: typeof body.topicId === "string" ? body.topicId : undefined,
       title: typeof body.title === "string" ? body.title : undefined,
@@ -13,7 +15,10 @@ export async function POST(request: Request) {
       reason: typeof body.reason === "string" ? body.reason : undefined,
       interactionMode: body.interactionMode,
       targetUserMessageCount: body.targetUserMessageCount,
-      huntWordIds: (Array.isArray(body.huntWordIds) || typeof body.huntWordIds === "string") ? body.huntWordIds : undefined
+      huntWordIds: (Array.isArray(body.huntWordIds) || typeof body.huntWordIds === "string") ? body.huntWordIds : undefined,
+      huntWordCount: body.huntWordCount,
+      vocabularyModel: body.vocabularyModel,
+      vocabularyPolicy: body.vocabularyPolicy
     });
 
     after(() => flushConversationEventWrites());

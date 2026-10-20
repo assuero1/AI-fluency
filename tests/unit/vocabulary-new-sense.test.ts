@@ -1,3 +1,5 @@
+import { contextualVocabularyAiFixture } from "../helpers/contextual-vocabulary-ai";
+import { applyVocabularyAdoptionsDouble, durableVocabularyUsageDouble } from "../helpers/durable-vocabulary-usage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type TestMessage = {
@@ -63,7 +65,7 @@ const createChatCompletion = vi.fn();
 const addSavedWordsToDailyFeedback = vi.fn();
 
 vi.mock("../../lib/ai/client", () => ({
-  createChatCompletion
+  createChatCompletion: async (...args: Parameters<typeof createChatCompletion>) => contextualVocabularyAiFixture(await createChatCompletion(...args), args[0])
 }));
 vi.mock("../../lib/learning/conversations", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/learning/conversations")>();
@@ -102,6 +104,8 @@ vi.mock("../../lib/supabase/client", () => ({
     listRecordsWhereAll,
     getRecord,
     createRecord,
+    applyVocabularyAdoptionsToFeedback: (conversationId: string) => applyVocabularyAdoptionsDouble({ words, summaries: usageSummaries }, conversationId, count => addSavedWordsToDailyFeedback(undefined, count)),
+    recordVocabularyUsageDurably: (...args: Parameters<ReturnType<typeof durableVocabularyUsageDouble>>) => durableVocabularyUsageDouble({ words, senses, summaries: usageSummaries }, createRecord, updateRecord)(...args),
     updateRecord
   })
 }));
@@ -483,4 +487,9 @@ describe("saveSelectedVocabulary creates word senses", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+});
+
+vi.mock("../../lib/learning/meaning-verification", async () => {
+  const approved = await import("../helpers/verified-meanings");
+  return { verifyVocabularyMeanings: vi.fn(approved.verifyVocabularyMeanings), assertVerifiedMeanings: vi.fn(approved.assertVerifiedMeanings) };
 });

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import { createFixture, readFixture, recoverFixture } from "./qa-test-runtime.mjs";
+import { createFixture, readFixture, recoverFixture, establishedQaProviderOverrides } from "./qa-test-runtime.mjs";
 import { readEnv } from "./qa-env.mjs";
 
 const envPath = ".env.qa.local";
@@ -29,6 +29,7 @@ const child = spawn("npm", ["start", "--", "-p", "3015"], {
   env: {
     ...process.env,
     ...readEnv(envPath),
+    ...establishedQaProviderOverrides(readEnv(envPath)),
     PORT: "3015"
   },
   stdio: "inherit"

@@ -1,0 +1,15 @@
+{
+  "at": "2026-10-20T16:30:36.105740+00:00",
+  "id": "dpl_CtnWJgzqP3SEpWXZ7vRa8qYj7HUg",
+  "url": "https://talkito-lssa13d7w-assueros-projects.vercel.app",
+  "readyState": "READY",
+  "alias": "https://talkito-mu.vercel.app",
+  "projectId": "prj_9BtP0TxGExFi1qyYrgbNg6Es7eOX",
+  "teamId": "team_OHXqCbzNiPSZAIVUtJYq3ANo",
+  "aliasError": null,
+  "apkRequired": false,
+  "databaseMigration": "supabase/migrations/20261020160405_batch_known_vocabulary_usage.sql",
+  "pendingCacheTtlMs": 600000,
+  "manualRetryBypassesPending": true,
+  "uiFlowTestedOn": "dpl_AMu4GPWQMsoKHBfBE4Kh54v9iE4K"
+}

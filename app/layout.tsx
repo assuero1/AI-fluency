@@ -1,3 +1,6 @@
+import { LanguageProvider } from "@/components/LanguageProvider";
+import { getRequestUiLanguage } from "@/lib/i18n/request";
+import { interfaceLocaleFor } from "@talkito/contracts";
 import type { Metadata, Viewport } from "next";
 import { Nunito } from "next/font/google";
 import "./globals.css";
@@ -33,13 +36,16 @@ export const viewport: Viewport = {
   themeColor: "#58cc02"
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const language = await getRequestUiLanguage();
   return (
-    <html lang="pt-BR">
+    <html lang={interfaceLocaleFor(language.nativeLanguageCode)}>
       <body className={nunito.variable}>
-        {children}
-        <ButtonFeedback />
-        <PwaRegistration />
+        <LanguageProvider {...language}>
+          {children}
+          <ButtonFeedback />
+          <PwaRegistration />
+        </LanguageProvider>
       </body>
     </html>
   );

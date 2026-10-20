@@ -156,7 +156,7 @@ const word = await create("TEABLE_WORDS_TABLE_ID", {
   language_profile_id: profile.id,
   lemma: "fixture",
   display_text: "fixture",
-  translation: "teste",
+  translation: "dispositivo de fixação",
   part_of_speech: "noun",
   familiarity_score: 1,
   total_uses: 1,
@@ -178,6 +178,26 @@ await create("TEABLE_WORDS_TABLE_ID", {
   first_used_at: past,
   review_due_at: past
 });
+const QA_PAGINATION_WORD_COUNT = 19;
+for (let index = 1; index <= QA_PAGINATION_WORD_COUNT; index += 1) {
+  const suffix = String(index).padStart(2, "0");
+  await create("TEABLE_WORDS_TABLE_ID", {
+    Name: `QA pagination ${suffix} ${runId}`,
+    user_id: user.id,
+    language_profile_id: profile.id,
+    lemma: `qa-pagination-${suffix}`,
+    display_text: `qa-pagination-${suffix}`,
+    translation: `paginação-${suffix}`,
+    part_of_speech: "noun",
+    familiarity_score: 10,
+    total_uses: 100,
+    last_used_at: past,
+    first_used_at: past,
+    last_reviewed_at: now,
+    review_due_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    review_state: "review"
+  });
+}
 const message = await create("TEABLE_MESSAGES_TABLE_ID", {
   Name: `QA Message ${runId}`,
   user_id: user.id,

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { compareFlashcardAnswer, inferRecallRating, rebuildFlashcardQueue, resolveBinaryRating, resolveDifficultyRating } from "@talkito/contracts";
 
 const user = { id: "user-a", fields: {} };
 const profile = { id: "profile-a", fields: { language_code: "es", language_name: "Espanhol" } };
@@ -12,6 +13,54 @@ const listRecordsWhereAll = vi.fn();
 const createRecord = vi.fn();
 const updateRecord = vi.fn();
 const createEvent = vi.fn();
+const claimFlashcardSessionOperation = vi.fn(async () => ({ status: "claimed" as const }));
+const releaseFlashcardSessionOperation = vi.fn(async () => true);
+const recordFlashcardAttemptDurably = vi.fn(async (input: Record<string, unknown>) => {
+  const existing = attempts.find((item) => item.fields.client_attempt_id === input.clientAttemptId);
+  if (existing) return { status: "recorded" as const, attempt: existing };
+  const cards = ((await listRecords("flashcards")) as typeof cardRecord[]).map((item) => ({
+    id: item.id,
+    type: item.fields.card_type as "target_to_native" | "native_to_target" | "cloze" | "listening",
+  }));
+  const history = attempts.filter((item) => !item.fields.undone_at).map((item) => ({
+    cardId: String(item.fields.flashcard_id), presentationNumber: Number(item.fields.presentation_number),
+    rating: item.fields.final_rating as "forgot" | "hard" | "good" | "easy",
+  }));
+  const current = rebuildFlashcardQueue(cards, history).currentItem;
+  if (!current || current.cardId !== input.cardId || current.presentationNumber !== input.presentationNumber) return { status: "queue_conflict" as const };
+  const source = ((await listRecords("flashcards")) as typeof cardRecord[]).find((item) => item.id === input.cardId)!;
+  const cardType = source.fields.card_type as "target_to_native" | "native_to_target" | "cloze" | "listening";
+  const match = input.forgot ? "incorrect" as const : compareFlashcardAnswer(String(input.userAnswer ?? ""), source.fields.expected_answer, JSON.parse(source.fields.accepted_answers));
+  const suggested = inferRecallRating({ match, forgot: input.forgot === true, responseTimeMs: Number(input.responseTimeMs), cardType });
+  const rating = input.difficulty === "hard" || input.difficulty === "easy"
+    ? resolveDifficultyRating({ difficulty: input.difficulty, match, forgot: input.forgot === true, responseTimeMs: Number(input.responseTimeMs), cardType })
+    : typeof input.remembered === "boolean"
+      ? resolveBinaryRating({ remembered: input.remembered, match, forgot: input.forgot === true, responseTimeMs: Number(input.responseTimeMs), cardType })
+      : ["forgot", "hard", "good", "easy"].includes(String(input.rating)) ? input.rating
+      : suggested;
+  const fields = {
+    user_id: user.id, practice_session_id: input.sessionId, flashcard_id: input.cardId,
+    word_id: source.fields.target_word_id, sense_id: (source.fields as { target_sense_id?: string }).target_sense_id ?? "", presentation_number: input.presentationNumber,
+    client_attempt_id: input.clientAttemptId, user_answer: input.userAnswer, normalized_answer: String(input.userAnswer).trim().toLowerCase(),
+    match_result: match, suggested_rating: suggested, final_rating: rating,
+    was_correct: rating === "good" || rating === "easy", response_time_ms: input.responseTimeMs,
+    used_speech: input.usedSpeech, audio_replay_count: input.audioReplayCount,
+    used_slow_audio: input.usedSlowAudio, answered_after_audio_replay: Number(input.audioReplayCount)>0,
+    audio_failed: input.audioFailed, review_applied: !(cardType === "listening" && input.audioFailed),
+    review_snapshot: {}, created_at: "2026-07-10T12:01:00.000Z",
+  };
+  const record = { id: `attempt-${attempts.length + 1}`, fields, createdTime: fields.created_at };
+  attempts.push(record);
+  return { status: "recorded" as const, attempt: record };
+});
+const undoFlashcardAttemptDurably = vi.fn(async () => {
+  const live = attempts.filter((item) => !item.fields.undone_at);
+  const last = live.at(-1);
+  if (!last) return { status: "nothing_to_undo" as const };
+  last.fields.undone_at = "2026-07-10T12:05:00.000Z";
+  last.fields.review_applied = false;
+  return { status: "undone" as const, cardId: last.fields.flashcard_id, presentationNumber: last.fields.presentation_number };
+});
 
 vi.mock("../../lib/ai/client", () => ({ createChatCompletion: vi.fn() }));
 vi.mock("../../lib/learning/profile", () => ({
@@ -19,7 +68,7 @@ vi.mock("../../lib/learning/profile", () => ({
   getActiveLanguageProfile: vi.fn(async () => profile)
 }));
 vi.mock("../../lib/supabase/client", () => ({
-  getTeableClient: () => ({ listRecords, listAllRecords, listRecordsWhere, listRecordsWhereAll, createRecord, updateRecord, createEvent })
+  getTeableClient: () => ({ listRecords, listAllRecords, listRecordsWhere, listRecordsWhereAll, createRecord, updateRecord, createEvent, claimFlashcardSessionOperation, releaseFlashcardSessionOperation, recordFlashcardAttemptDurably, undoFlashcardAttemptDurably })
 }));
 
 // Scoped reads (RLS era): listRecordsWhere/listRecordsWhereAll delegate to the
@@ -36,6 +85,15 @@ function mockScopedReads() {
 }
 
 describe("flashcard attempt persistence and resume", () => {
+  it("does not grade or penalize an answer against an unverified legacy card", async () => {
+    const reviewer = await import("../../lib/learning/meaning-verification");
+    vi.mocked(reviewer.assertVerifiedMeanings).mockRejectedValueOnce(Object.assign(new Error("Invalid translation"), { status: 422 }));
+    const { persistFlashcardAttempt } = await import("../../lib/learning/flashcards");
+    await expect(persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "invalid-content-attempt", cardId: cardRecord.id, presentationNumber: 1, userAnswer: "hola" })).rejects.toMatchObject({ status: 422 });
+    expect(recordFlashcardAttemptDurably).not.toHaveBeenCalled();
+    expect(claimFlashcardSessionOperation).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     attempts = [];
     vi.clearAllMocks();
@@ -53,6 +111,8 @@ describe("flashcard attempt persistence and resume", () => {
     });
     updateRecord.mockResolvedValue(session);
     createEvent.mockResolvedValue({ id: "event-a", fields: {} });
+    recordFlashcardAttemptDurably.mockClear();
+    undoFlashcardAttemptDurably.mockClear();
     listAllRecords.mockResolvedValue([]);
     mockScopedReads();
   });
@@ -65,11 +125,11 @@ describe("flashcard attempt persistence and resume", () => {
 
     expect(first).toMatchObject({ id: "attempt-1", clientAttemptId: "attempt-client-001", cardId: cardRecord.id, presentationNumber: 1, matchResult: "exact", suggestedRating: "easy", rating: "hard", usedSpeech: true, audioReplayCount: 2, usedSlowAudio: true, answeredAfterAudioReplay: true, audioFailed: false });
     expect(second).toEqual(first);
-    expect(createRecord).toHaveBeenCalledTimes(1);
+    expect(recordFlashcardAttemptDurably).toHaveBeenCalledTimes(2);
+    expect(createRecord).not.toHaveBeenCalled();
     expect(attempts[0].fields.normalized_answer).toBe("hola");
     expect(attempts[0].fields).toMatchObject({ audio_replay_count: 2, used_slow_audio: true, answered_after_audio_replay: true, audio_failed: false });
-    expect(createEvent).toHaveBeenCalledWith(user.id, "flashcard_attempt_evaluated", expect.objectContaining({ session_id: session.id, presentation_number: 1, evaluation_latency_ms: expect.any(Number) }));
-    expect(createEvent).toHaveBeenCalledWith(user.id, "flashcard_duplicate_attempt_prevented", expect.objectContaining({ session_id: session.id, presentation_number: 1 }));
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
   it("applies the SRS update incrementally and marks the attempt as applied", async () => {
@@ -83,13 +143,12 @@ describe("flashcard attempt persistence and resume", () => {
     const { persistFlashcardAttempt } = await import("../../lib/learning/flashcards");
     await persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "attempt-client-002", cardId: cardRecord.id, presentationNumber: 1, userAnswer: "hola", rating: "hard", forgot: false, responseTimeMs: 2400 });
 
-    expect(updateRecord).toHaveBeenCalledWith("words", "word-a", expect.objectContaining({
-      review_version: "srs-v2", review_state: "learning", learning_step: 0, review_ease: 2.22, familiarity_score: 3.5
-    }));
-    expect(updateRecord).toHaveBeenCalledWith("flashcardAttempts", "attempt-1", expect.objectContaining({ review_applied: true, resulting_review_state: "learning" }));
+    expect(attempts[0].fields.review_applied).toBe(true);
+    expect(recordFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
-  it("keeps the attempt unapplied when the incremental SRS write fails", async () => {
+  it("does not issue split client writes while the durable RPC owns review recovery", async () => {
     listRecords.mockImplementation(async (table: string) => {
       if (table === "practiceSessions") return [session];
       if (table === "flashcards") return [cardRecord];
@@ -105,8 +164,9 @@ describe("flashcard attempt persistence and resume", () => {
     const result = await persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "attempt-client-003", cardId: cardRecord.id, presentationNumber: 1, userAnswer: "hola", rating: "hard", forgot: false, responseTimeMs: 2400 });
 
     expect(result.id).toBe("attempt-1");
-    expect(createEvent).toHaveBeenCalledWith(user.id, "flashcard_incremental_review_failed", expect.objectContaining({ session_id: session.id }));
-    expect(updateRecord.mock.calls.filter(([table]) => table === "flashcardAttempts")).toHaveLength(0);
+    expect(attempts[0].fields.review_applied).toBe(true);
+    expect(updateRecord).not.toHaveBeenCalled();
+    expect(createEvent).not.toHaveBeenCalled();
   });
 
   it("skips the incremental SRS update for listening attempts with audio failure", async () => {
@@ -199,7 +259,7 @@ describe("flashcard attempt persistence and resume", () => {
     expect(result.rating).toBe("forgot");
   });
 
-  it("stores a review snapshot of the affected words when applying the incremental review", async () => {
+  it("delegates the review snapshot to the atomic attempt RPC", async () => {
     listRecords.mockImplementation(async (table: string) => {
       if (table === "practiceSessions") return [session];
       if (table === "flashcards") return [cardRecord];
@@ -209,9 +269,8 @@ describe("flashcard attempt persistence and resume", () => {
     });
     const { persistFlashcardAttempt } = await import("../../lib/learning/flashcards");
     await persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "bin-0003", cardId: cardRecord.id, presentationNumber: 1, userAnswer: "hola", remembered: true, responseTimeMs: 2400 });
-    const attemptUpdate = updateRecord.mock.calls.find(([table]) => table === "flashcardAttempts");
-    const snapshot = JSON.parse((attemptUpdate![2] as { review_snapshot: string }).review_snapshot);
-    expect(snapshot["word-a"]).toMatchObject({ familiarity_score: 4, review_ease: 2.5 });
+    expect(recordFlashcardAttemptDurably).toHaveBeenCalledWith(expect.objectContaining({ sessionId: session.id, cardId: cardRecord.id }));
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
   it("previews exact intervals for the difficulty buttons without persisting", async () => {
@@ -263,9 +322,8 @@ describe("flashcard attempt persistence and resume", () => {
     const { undoFlashcardAttempt } = await import("../../lib/learning/flashcards");
     const result = await undoFlashcardAttempt(session.id);
     expect(result).toEqual({ cardId: cardRecord.id, presentationNumber: 1 });
-    expect(updateRecord).toHaveBeenCalledWith("words", "word-a", expect.objectContaining({ familiarity_score: 4, review_ease: 2.5, review_state: "learning" }));
-    expect(updateRecord).toHaveBeenCalledWith("flashcardAttempts", "attempt-1", expect.objectContaining({ undone_at: expect.any(String), review_applied: false }));
-    expect(updateRecord).toHaveBeenCalledWith("practiceSessions", session.id, expect.objectContaining({ presentation_count: 0 }));
+    expect(undoFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
   it("refuses to undo when there is nothing to undo", async () => {
@@ -373,37 +431,17 @@ describe("sense-aware review persistence", () => {
     mockScopedReads();
   });
 
-  it("applies the incremental review to the target sense and re-aggregates the word cache", async () => {
+  it("delegates target-sense review and word-cache aggregation to the atomic RPC", async () => {
     mockSenseEnvironment();
     const { persistFlashcardAttempt } = await import("../../lib/learning/flashcards");
     await persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "sense-001", cardId: senseCardRecord.id, presentationNumber: 1, userAnswer: "hola", rating: "good", responseTimeMs: 2400 });
 
-    const senseUpdates = updateRecord.mock.calls.filter(([table]) => table === "wordSenses");
-    expect(senseUpdates).toHaveLength(1);
-    expect(senseUpdates[0][1]).toBe("sense-a");
-    expect(senseUpdates[0][2]).toMatchObject({ review_version: "srs-v2", review_state: "learning", learning_step: 2, last_rating: "good" });
-    expect(senseUpdates[0][2]).not.toHaveProperty("familiarity_score");
-
-    const wordUpdates = updateRecord.mock.calls.filter(([table]) => table === "words");
-    expect(wordUpdates).toHaveLength(1);
-    expect(wordUpdates[0][1]).toBe("word-a");
-    // Aggregated from the refreshed senses: min due, worst state, latest rating.
-    expect(wordUpdates[0][2]).toMatchObject({
-      review_due_at: "2026-07-20T09:00:00.000Z",
-      review_state: "learning",
-      last_rating: "good",
-      translation: "banco (instituição)"
-    });
-
+    expect(recordFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
     expect(attempts[0].fields.sense_id).toBe("sense-a");
-    const attemptUpdate = updateRecord.mock.calls.find(([table]) => table === "flashcardAttempts");
-    expect(attemptUpdate![2]).toMatchObject({ review_applied: true, resulting_review_state: "learning" });
-    const snapshot = JSON.parse((attemptUpdate![2] as { review_snapshot: string }).review_snapshot);
-    expect(snapshot["sense:sense-a"]).toMatchObject({ review_state: "learning", learning_step: 1, review_streak: 1 });
-    expect(snapshot["word-a"]).toMatchObject({ familiarity_score: 4 });
   });
 
-  it("keeps the attempt applied when the word re-aggregation fails after the sense write", async () => {
+  it("does not expose a partial sense/cache write path to the client", async () => {
     mockSenseEnvironment();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const baseImplementation = updateRecord.getMockImplementation()!;
@@ -415,11 +453,9 @@ describe("sense-aware review persistence", () => {
     const result = await persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "sense-002", cardId: senseCardRecord.id, presentationNumber: 1, userAnswer: "hola", rating: "good", responseTimeMs: 2400 });
 
     expect(result.id).toBe("attempt-1");
-    expect(updateRecord.mock.calls.filter(([table]) => table === "wordSenses")).toHaveLength(1);
-    expect(warn).toHaveBeenCalled();
-    const attemptUpdate = updateRecord.mock.calls.find(([table]) => table === "flashcardAttempts");
-    expect(attemptUpdate![2]).toMatchObject({ review_applied: true });
-    expect(createEvent.mock.calls.filter(([, name]) => name === "flashcard_incremental_review_failed")).toHaveLength(0);
+    expect(recordFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
@@ -436,7 +472,8 @@ describe("sense-aware review persistence", () => {
 
     expect(updateRecord.mock.calls.filter(([table]) => table === "wordSenses")).toHaveLength(0);
     expect(listAllRecords).not.toHaveBeenCalled();
-    expect(updateRecord).toHaveBeenCalledWith("words", "word-a", expect.objectContaining({ review_version: "srs-v2" }));
+    expect(recordFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
     expect(attempts[0].fields.sense_id).toBe("");
   });
 
@@ -461,9 +498,8 @@ describe("sense-aware review persistence", () => {
     const result = await undoFlashcardAttempt(session.id);
 
     expect(result).toEqual({ cardId: senseCardRecord.id, presentationNumber: 1 });
-    expect(updateRecord).toHaveBeenCalledWith("wordSenses", "sense-a", expect.objectContaining({ review_state: "new", learning_step: 0, review_streak: 0 }));
-    expect(updateRecord).toHaveBeenCalledWith("words", "word-a", expect.objectContaining({ familiarity_score: 4, review_state: "learning" }));
-    expect(updateRecord).toHaveBeenCalledWith("flashcardAttempts", "attempt-1", expect.objectContaining({ undone_at: expect.any(String), review_applied: false }));
+    expect(undoFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
   it("skips snapshot sense entries that no longer resolve to a sense of the learner's words", async () => {
@@ -486,8 +522,8 @@ describe("sense-aware review persistence", () => {
     const { undoFlashcardAttempt } = await import("../../lib/learning/flashcards");
     await undoFlashcardAttempt(session.id);
 
-    expect(updateRecord.mock.calls.filter(([table]) => table === "wordSenses")).toHaveLength(0);
-    expect(updateRecord).toHaveBeenCalledWith("words", "word-a", expect.objectContaining({ familiarity_score: 4 }));
+    expect(undoFlashcardAttemptDurably).toHaveBeenCalledOnce();
+    expect(updateRecord).not.toHaveBeenCalled();
   });
 
   it("previews intervals from the target sense schedule instead of the word cache", async () => {
@@ -519,4 +555,9 @@ describe("sense-aware review persistence", () => {
     expect(preview.easyDays).toBeLessThan(40);
     expect(listRecordsWhere).toHaveBeenCalledWith("wordSenses", "word_id", "word-a");
   });
+});
+
+vi.mock("../../lib/learning/meaning-verification", async () => {
+  const approved = await import("../helpers/verified-meanings");
+  return { verifyVocabularyMeanings: vi.fn(approved.verifyVocabularyMeanings), assertVerifiedMeanings: vi.fn(approved.assertVerifiedMeanings) };
 });

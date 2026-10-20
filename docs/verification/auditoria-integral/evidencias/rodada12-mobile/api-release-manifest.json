@@ -1,0 +1,1602 @@
+{
+  "baseline": "dpl_DspErLTGjfyb2gVmzDbcUgQ5ZEBK",
+  "changed": [
+    "lib/learning/surface-vocabulary.ts",
+    "lib/learning/meaning-verification.ts",
+    "lib/learning/vocabulary-selection.ts",
+    "lib/learning/feedback.ts",
+    "lib/supabase/client.ts",
+    "app/api/conversations/[conversationId]/end/route.ts"
+  ],
+  "added": [
+    "lib/learning/vocabulary-wire.ts",
+    "lib/learning/known-vocabulary-credit.ts"
+  ],
+  "files": [
+    {
+      "file": ".vercelignore",
+      "sha256": "573f8859e749b7491c0c33f4c50cee3207441a7ecbd541c4ce9e435f46aa4bf9"
+    },
+    {
+      "file": "app/api/achievements/route.ts",
+      "sha256": "7b4fed065647c1b98038a5d542854bdbcf7936652268653f3d53ec81a3bef28b"
+    },
+    {
+      "file": "app/api/calendar/route.ts",
+      "sha256": "273a5ca01222f355a7105828493ab8b1838cbed75347a09121a38935edb34f8b"
+    },
+    {
+      "file": "app/api/content-reports/route.ts",
+      "sha256": "3f15a780988dcac3428fcd652dfb52f157eef791d6ec6af55eb2c25a7986742d"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/abandon/route.ts",
+      "sha256": "970ea53c4bd7a0561a094d19397a0f78f96714759ecf2d8f846421162c4e72fa"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/actions/route.ts",
+      "sha256": "28f847025734571f947a62a78247c1c9cee97511c764b08d56cff18ed2aa68c1"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/end/route.ts",
+      "sha256": "3a80748ec5d78666e7aec73596484f9d898bce95f35c75cfc86e07c545054059"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/messages/route.ts",
+      "sha256": "f9039eb143ab339efb8ae9c580787866c550232a6244c33c83eeb3208caf6533"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/route.ts",
+      "sha256": "33321ec4b248d133bcaec994625b090fc14aa79b781edaf9348037582b23b2ea"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/summary/route.ts",
+      "sha256": "c3efca5749d721db724cf4641312354709699ed4374c8ebe36ed9888cc4eae27"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/teacher/messages/route.ts",
+      "sha256": "304ce99f7dacab6449014d6cb4b6db34b5e7121a03ac5d1c16344291432e7d2d"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/topic/route.ts",
+      "sha256": "b05ff9242a8d8743cfc82688265c6cdab727e6b5c1654148c559a5082a25ba1e"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/vocabulary/candidates/route.ts",
+      "sha256": "9a518aee0f03246182bc4fbb94da733584b8883d07a7bbbe7c91e5757db477f1"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/vocabulary/route.ts",
+      "sha256": "815200984295910bed56bba7e4e830d233b7b3d982c4cc6c6c8d54c471fad82f"
+    },
+    {
+      "file": "app/api/conversations/[conversationId]/vocabulary/selection/route.ts",
+      "sha256": "8fac623f308c8795f90fc8184e56ef1beea9481fe387239007795b9a507eef88"
+    },
+    {
+      "file": "app/api/conversations/start/route.ts",
+      "sha256": "ad51f61fd438a41097291c0625808a506b4560bd147fe0dff06028364742f4a1"
+    },
+    {
+      "file": "app/api/daily-feedback/[date]/practice/route.ts",
+      "sha256": "a7f7a161491dffd2a89630fa16514feb64ed33d43ac95631cab15f223e835fb3"
+    },
+    {
+      "file": "app/api/daily-feedback/[date]/route.ts",
+      "sha256": "d24c150d3cbfe248448babafd358a8dbef3678d16d71388cf93b131ca806091e"
+    },
+    {
+      "file": "app/api/data/delete-confirmation/route.ts",
+      "sha256": "6dfcf2e620798a1ee9fb655d0e89344ebcbf063572d22642313d51e466b3076c"
+    },
+    {
+      "file": "app/api/data/route.ts",
+      "sha256": "b7c2fc2ca00620893bed7df4d61b43f8f78dfb8b8c41a08503a12254e3a2cad4"
+    },
+    {
+      "file": "app/api/events/route.ts",
+      "sha256": "b4e07ca40a8b069ad8267a917a1c86a43a34910f467eb7378cf15eb66f5e0d98"
+    },
+    {
+      "file": "app/api/explain-selection/route.ts",
+      "sha256": "9202235fa036a8c8c4c5c6de70c8c58e9b96d15b5f2b101832e1dc66bc09bc18"
+    },
+    {
+      "file": "app/api/export/route.ts",
+      "sha256": "9cfa7cc0b524e9acd211a6682bacaeab4ad189181f7e332523924af1af06af5d"
+    },
+    {
+      "file": "app/api/home/route.ts",
+      "sha256": "b968eab753ac4144ab91f55984db9465fbe048127108c29a1d7c90569a70b1dd"
+    },
+    {
+      "file": "app/api/language-profiles/route.ts",
+      "sha256": "cc366f9c3cc0f90305e90698259f8e9bbbc247c5ef568b9d5e86baec8155a171"
+    },
+    {
+      "file": "app/api/mobile/chat/route.ts",
+      "sha256": "c7735f9e61af215810684d9980ac0ba05a03e67c01a9e81f1ff28d87a6c332a1"
+    },
+    {
+      "file": "app/api/mobile/home/route.ts",
+      "sha256": "6bdfed9d3248c3bd82d12ebe90ec83bf8f2d1a05c99131d107c6131437d1ef66"
+    },
+    {
+      "file": "app/api/notifications/subscribe/route.ts",
+      "sha256": "ff47c4f4f8056abf1fac2a2c47f3539f1281a8d8385d355f620ce935058395e5"
+    },
+    {
+      "file": "app/api/notifications/tick/route.ts",
+      "sha256": "aaf98e30c2f1e0522c2a87fc6382d935aad534dba721fd42e3ede5a62e4176a5"
+    },
+    {
+      "file": "app/api/notifications/unsubscribe/route.ts",
+      "sha256": "71e2239f38d37b7a29cf6f7867a794e3a4bddb0d8c991afc28d2b8d2d42840de"
+    },
+    {
+      "file": "app/api/onboarding/route.ts",
+      "sha256": "298ddaae49e6c1cf87446b2274a3df30b33a9afef513b229a09b92e0253276ee"
+    },
+    {
+      "file": "app/api/practice/flashcards/[sessionId]/abandon/route.ts",
+      "sha256": "f82bcc0ad2a630fdb9abb9516b0623bcd3ad02b2865afc6805825a5d7626c959"
+    },
+    {
+      "file": "app/api/practice/flashcards/[sessionId]/undo/route.ts",
+      "sha256": "e0528b1cfbd8197132f28750f8ecf468fee09dd4f2ee583e677a7b7604364d74"
+    },
+    {
+      "file": "app/api/practice/flashcards/attempt/route.ts",
+      "sha256": "f945bb34d259324d2c0955117721764060f16f5a5ac75758111b060c81744730"
+    },
+    {
+      "file": "app/api/practice/flashcards/complete/route.ts",
+      "sha256": "564eeffceeed6b3eb0d4c86db6a58cf7c8cb462627107ae421764071f48e88c8"
+    },
+    {
+      "file": "app/api/practice/flashcards/preview/route.ts",
+      "sha256": "f88ae45a0da0c738baa9a63360c95845d3d5189c59191ebbc49a0716f0ff8e55"
+    },
+    {
+      "file": "app/api/practice/flashcards/retrain/route.ts",
+      "sha256": "0a2c9da462dfa7027bd39f03ea75c74fc8ecbfcd512fed9c9b6769d7e6d20846"
+    },
+    {
+      "file": "app/api/practice/flashcards/route.ts",
+      "sha256": "e43e18000547fcd821747e4dd64065715d0424896c4869eec2989d3f084d2823"
+    },
+    {
+      "file": "app/api/practice/flashcards/time/route.ts",
+      "sha256": "09d842a786d55d252b523c0d89a0d90940e661479d7752b0497d77f380cf572d"
+    },
+    {
+      "file": "app/api/practice/new-words/abandon/route.ts",
+      "sha256": "18db70e1c4d231a0e14db077a701b0f4122ca01d0429ceb688eccb79dc2cbc9b"
+    },
+    {
+      "file": "app/api/practice/new-words/complete/route.ts",
+      "sha256": "99e2fa5a47a801285798ad23168a4620e35fe9a5ccf35a957b871163f8a3fd58"
+    },
+    {
+      "file": "app/api/practice/new-words/judge/route.ts",
+      "sha256": "2caf766dca66547b1c8bba6984bcd9eb2351786ccecde07f139edc36522a6d40"
+    },
+    {
+      "file": "app/api/practice/new-words/route.ts",
+      "sha256": "d51b5ca58bf2f35a25b6a41fadf17ea9b9c29d669d800a8c7ca8eb592a9d4b65"
+    },
+    {
+      "file": "app/api/practice/queue-count/route.ts",
+      "sha256": "fd62628e46f3753bd863602e72421182048bdde681ade8684bf7b1cf75fd97d5"
+    },
+    {
+      "file": "app/api/practice/weak-words/route.ts",
+      "sha256": "c9778b8a0133e548c4efee2a157bbcdd2e885c078da96338ab22c8ce8b4d5fab"
+    },
+    {
+      "file": "app/api/preferences/route.ts",
+      "sha256": "532a7281b7318c39a121c975cf70a1f458e18dc1682ddfb45a0f528016617c2d"
+    },
+    {
+      "file": "app/api/profile/route.ts",
+      "sha256": "ec5138b2e5a73f4a2ea2f77f455e9c9f789fea15bce5c0f1fd59138219b5b44c"
+    },
+    {
+      "file": "app/api/progress/focus-practice/route.ts",
+      "sha256": "90e25f45484d9148e520c91dac53cf461bd89c245eb924ca71f962964baea64e"
+    },
+    {
+      "file": "app/api/progress/route.ts",
+      "sha256": "fb87999f646a88db587492d9c7941b19cea0f6e7a653b526eaff5c9fdd813d7a"
+    },
+    {
+      "file": "app/api/settings/ai/model/route.ts",
+      "sha256": "43ce972123aa45f02fe88fdc761ac800852f4fcfd9f5eba2583b24c88b81a01e"
+    },
+    {
+      "file": "app/api/settings/ai/models/route.ts",
+      "sha256": "cd2d46fbf4651ba75e545470881a4e3eaac1d8661bb9b1e78aea017454913179"
+    },
+    {
+      "file": "app/api/settings/connections/route.ts",
+      "sha256": "6aca84df1e9d4ecb27bf770a16fe5fe3c11d22a65ef50f984fd9924b84d5d63d"
+    },
+    {
+      "file": "app/api/settings/test-ai/route.ts",
+      "sha256": "0089da04c0ac95dc7ee8b2aa31628c72b917d2182d9db37ccfba5bbd0b27a17e"
+    },
+    {
+      "file": "app/api/settings/test-kokoro/route.ts",
+      "sha256": "4fc895c9ea9707254e2f7ede5580bfd24e328de07504b9d297f84d7043ce256e"
+    },
+    {
+      "file": "app/api/settings/test-supabase/route.ts",
+      "sha256": "ff058d4d03628f0fe8c07e504487e14d14c16b171c5234c899bf737b1490827f"
+    },
+    {
+      "file": "app/api/settings/test-tts/route.ts",
+      "sha256": "e8b8359540ed76018a0a5da853a13b2f01a3bdc7a944487c859cd0d84cd504db"
+    },
+    {
+      "file": "app/api/speech/cleanup/route.ts",
+      "sha256": "df1666c4e3ff5d5b854d24db78edfa4c7183d25bc08f05f023db62feaf9dbe13"
+    },
+    {
+      "file": "app/api/streak/ack-milestone/route.ts",
+      "sha256": "ad88bf3f3ebf336219103df7c1934a053135497de34b41c039c1312cb89bc4f7"
+    },
+    {
+      "file": "app/api/topics/route.ts",
+      "sha256": "6b9a27752bd71bb517b56d182fe58b15e28db6357fde402705ac667aa1adb77f"
+    },
+    {
+      "file": "app/api/topics/suggest/route.ts",
+      "sha256": "861c6bed0c2341b573c2c4889f87c8f40d4d75dde112c4c425d575ecc05d0f22"
+    },
+    {
+      "file": "app/api/translate/route.ts",
+      "sha256": "1344e3bade066cf2ec8cea44e851dd62a8d4d8f44162e4acb734a2044273849e"
+    },
+    {
+      "file": "app/api/voice/[audioId]/route.ts",
+      "sha256": "50dfe58034b55b38f1532aa85f7ea3cbff05ef38a452d53882a70d7443da9bb7"
+    },
+    {
+      "file": "app/api/voice/captioned/route.ts",
+      "sha256": "449920e102c169bfb0daab6e992e873652858d77ff0709595c362ca9e4b455c1"
+    },
+    {
+      "file": "app/api/voice/stream/[token]/route.ts",
+      "sha256": "5c039fd6d4a9ac3cbcdb0269a4ff7d7714615616373f2d8c1c254640ac84063e"
+    },
+    {
+      "file": "app/api/voice/synthesize/route.ts",
+      "sha256": "7798a89e2f24a0f4039a0e6a163df8677c190ff0c34591e1aeffb32fcfd653ca"
+    },
+    {
+      "file": "app/api/voice/warmup/route.ts",
+      "sha256": "d17d912f9b0f92657a3612385e5f7249fd85b0c24dfa7990a301cf50213ed60e"
+    },
+    {
+      "file": "app/api/words/[wordId]/practice/route.ts",
+      "sha256": "19e8b0a6cc5147b0efea6b475c9596cce064a897838cb3a4dcc2bfa6bb416750"
+    },
+    {
+      "file": "app/api/words/[wordId]/route.ts",
+      "sha256": "d3b41ddcfe31bea62d5e18763236b6e5bae63cd45e06a9b2ea301dd7f461ef8c"
+    },
+    {
+      "file": "app/api/words/[wordId]/senses/route.ts",
+      "sha256": "02cc85e097c3f8003511a41f5fa0309fcf309cd4ed6ab95ab7fccfb3eb51f86e"
+    },
+    {
+      "file": "app/api/words/route.ts",
+      "sha256": "7de514d163955ca59bfdaef457294e2261861349b64a75128a33435b428ae418"
+    },
+    {
+      "file": "app/auth/callback/route.ts",
+      "sha256": "c426e5e67e185e8c6015a10f2da980c01156898d5e8c48b45de313aeb2774d2f"
+    },
+    {
+      "file": "app/calendario/[date]/page.tsx",
+      "sha256": "15b3c53430e2d50d9de534edf0a6f0319522a029ada7f82d62350b7f99e9eb59"
+    },
+    {
+      "file": "app/calendario/loading.tsx",
+      "sha256": "78354d6d619b733f12e618b5e61ae7f8f8975b03271c73ccd556ffde08c1523e"
+    },
+    {
+      "file": "app/calendario/page.tsx",
+      "sha256": "1ec25c2e9a1799213c51c025e23d4a139db67dfdd2224e3b7d1f6a09b73661b6"
+    },
+    {
+      "file": "app/chat/loading.tsx",
+      "sha256": "5203f92bfebf873e231c146b9d6a359c6175281a9b6d31bdff6ca87548494aae"
+    },
+    {
+      "file": "app/chat/page.tsx",
+      "sha256": "5b763b83c44182b5e852b0b1ade1c30b73875ea3b230e1180c7c8c82e549d132"
+    },
+    {
+      "file": "app/error.tsx",
+      "sha256": "75156938306d409dfe672d144138b32c922e526c40e74855685bf253b994e4d1"
+    },
+    {
+      "file": "app/excluir-conta/page.tsx",
+      "sha256": "b126b02c5ed142582f436d4e7d300630d09ce6c7a8b50370107a4b925cfa7dcd"
+    },
+    {
+      "file": "app/global-error.tsx",
+      "sha256": "2a8299e3ceb226f5fd1bf50c72ec5aecf51a9878ada4c35832fdab4ede19807c"
+    },
+    {
+      "file": "app/globals.css",
+      "sha256": "abeb57431964da57b8b9b82ce9a1f331676a8b3440af4b6b4c3e5e950f8f5cc1"
+    },
+    {
+      "file": "app/layout.tsx",
+      "sha256": "6086cb08ea2127349e289a278d71c707f1843bb3ee5bfcde683ec05a3f2cd96f"
+    },
+    {
+      "file": "app/loading.tsx",
+      "sha256": "dad3239e80b995916febff9f77bd33a1a668f77b578ff79d12f3516f6128708e"
+    },
+    {
+      "file": "app/login/actions.ts",
+      "sha256": "f1659e10590496c453c2b5e10771cf0af48c1d2aeba15e95e1f77644c94055cb"
+    },
+    {
+      "file": "app/login/page.tsx",
+      "sha256": "19cfe1ce0a0f743ea1017213938460245c1a7c8075b7b29d0ef693d5e5fa84ef"
+    },
+    {
+      "file": "app/manifest.ts",
+      "sha256": "81b047fb23d8725bfe4829b159372cc890b908548433a2c4d2f0fd0c9f2ed911"
+    },
+    {
+      "file": "app/not-found.tsx",
+      "sha256": "34428b0cfbbacac113c5993db741fdffdd620bf6ac3b9adaaec7d12839a67c39"
+    },
+    {
+      "file": "app/offline/page.tsx",
+      "sha256": "1e909bf9ed8c2f2f668a6f39e355608e4dc83a69264d54718f3da28158101735"
+    },
+    {
+      "file": "app/onboarding/page.tsx",
+      "sha256": "a64ac67ae59eda6ba4addedcb2604e6f448fb92fa2067b2deccd5d840deb9ad5"
+    },
+    {
+      "file": "app/page.tsx",
+      "sha256": "0e7aa494a77a6095e62f8e07dea2451f084ebb4553eea1632a6761acfa49fb18"
+    },
+    {
+      "file": "app/palavras/[wordId]/page.tsx",
+      "sha256": "3771404559a977b3bfafba33de663081728b139b8fd6aa0855a7ed6223976727"
+    },
+    {
+      "file": "app/palavras/loading.tsx",
+      "sha256": "ebd84efe80dba91ee981c2ecd50f243fbe7474b8507bc55bb6c209922c1b33d6"
+    },
+    {
+      "file": "app/palavras/novas/loading.tsx",
+      "sha256": "cacfbf2dd24e837380977199606ebd681939cd07fca922d3f892d010e3abaa0b"
+    },
+    {
+      "file": "app/palavras/novas/page.tsx",
+      "sha256": "bd5e6d8c44b90724f162a1c8f33e4c8d20e9e725d29187d408dbd6b682d7c985"
+    },
+    {
+      "file": "app/palavras/page.tsx",
+      "sha256": "26d6fa5fb9d5b99de31cda057b91decc2c26ee64f7db1c7c8159ab4300d458ea"
+    },
+    {
+      "file": "app/palavras/treino/loading.tsx",
+      "sha256": "5d31ba4dc61d4c57815df553945d45868b86447b689a02ed63296403fcff1f3d"
+    },
+    {
+      "file": "app/palavras/treino/page.tsx",
+      "sha256": "69f8ac863495d27cc4eb0eb672a7c4cadd248049a226118e3dbb2be846040bba"
+    },
+    {
+      "file": "app/perfil/conquistas/page.tsx",
+      "sha256": "48e6d31174dfefcf703571b79835b778cd2d3bdc1c8551154dd4d2119db7e275"
+    },
+    {
+      "file": "app/perfil/page.tsx",
+      "sha256": "4a7570a79973a80930fc4468922b8599c7607dc124fb90a1344835c30d5877d2"
+    },
+    {
+      "file": "app/privacidade/page.tsx",
+      "sha256": "066709734748dccb821b37805c7ac335053b3a4259799972d8b2bb88a08d4b54"
+    },
+    {
+      "file": "app/progresso/loading.tsx",
+      "sha256": "9cf725816c762588daa3b80c2c6e790552c1be5e6c8fae8d2c1071de93bfd114"
+    },
+    {
+      "file": "app/progresso/page.tsx",
+      "sha256": "0f00879523fe725d340eee7152ce6c94e2583a98ed15db3afd56bf88b2aec813"
+    },
+    {
+      "file": "app/reset-password/page.tsx",
+      "sha256": "7066715a9aabf0e8c8ece8b6884642690e6a1e0e37279db33f496891f4690d53"
+    },
+    {
+      "file": "app/resumo/page.tsx",
+      "sha256": "e10923eeac1a5a9fbbe29aee43fd0c8a05acc34728ba710a8df0349d62e23935"
+    },
+    {
+      "file": "app/settings/connections/page.tsx",
+      "sha256": "a4139d4e45c92cb7d71ee3c5cb6381821c6e0db0a23f2319fc52599aa01a721b"
+    },
+    {
+      "file": "components/AchievementToast.tsx",
+      "sha256": "a11e7849c92a86535caf7d2e8ca4dc9f0325ace2253d1109e0b7b9b0d2470c80"
+    },
+    {
+      "file": "components/AddSenseForm.tsx",
+      "sha256": "9a5bfa73fa6521aa209987add0e1e3fbaa5061183ea6d8cb9f7711805ef584ba"
+    },
+    {
+      "file": "components/AiModelSelect.tsx",
+      "sha256": "d797ccaea25d81a0ae65118eac8788184e4840049f3022e7ef29b00e85bdbbed"
+    },
+    {
+      "file": "components/AppShell.tsx",
+      "sha256": "9aeaeded884926951c9b049cc3e77f35704486befe34cef1048a7d7e03ac19bf"
+    },
+    {
+      "file": "components/AudioSpeedControl.tsx",
+      "sha256": "dc4815f78dda1d6c5821d2e3723c0e91977681643978e91d1870591adf843b86"
+    },
+    {
+      "file": "components/AuthMascot.tsx",
+      "sha256": "788ec0cdfbe05ad6dce8ab9ac88d4d45b6bb294578846b7b30d33bbea51f40f2"
+    },
+    {
+      "file": "components/BackButton.tsx",
+      "sha256": "c8b91dcd54b163423eadda0c03282bf9bed72a1dbfffc274d463e7b580309ba7"
+    },
+    {
+      "file": "components/BottomNav.tsx",
+      "sha256": "303555d109b80a7c4d9e21e7fdb9736989f27e407d16597cf02f587fe62ba1bc"
+    },
+    {
+      "file": "components/Bubble.tsx",
+      "sha256": "41d6e5ec133934d332bb7b9ce07365106085a5b65190a84ed7e983f619f1dbc4"
+    },
+    {
+      "file": "components/ButtonFeedback.tsx",
+      "sha256": "c03aebfc5377bfc62bd7d6d8681654f4393d70ad85ea3387c61c76883f5fc391"
+    },
+    {
+      "file": "components/CalendarPracticeButton.tsx",
+      "sha256": "df8d79a0976614fe122b71a5b45952b107b9aa1d942a9b3e48a441cfc6457c5b"
+    },
+    {
+      "file": "components/ChatConversation.tsx",
+      "sha256": "0730411d64bb8b36fe6317e36c7ac659b651438d68c6332e27592f1f85e47fdc"
+    },
+    {
+      "file": "components/ConnectionTestButton.tsx",
+      "sha256": "0d68185404557aa98823ef8e9b7e330a575b2e60bb286a0971983ae7274fe878"
+    },
+    {
+      "file": "components/ConversationGoalProgress.tsx",
+      "sha256": "6a67f0afc62386546cd15c431aa19892bf809c3aee5db595f4ea16f8d4925068"
+    },
+    {
+      "file": "components/ConversationSetupDialog.tsx",
+      "sha256": "f9d01d89086f2ece786ec3de1a45745e58fb31d5b7e1a7dedca7050f48c065fa"
+    },
+    {
+      "file": "components/CopyButton.tsx",
+      "sha256": "c66902f341590faf9083fcd28ee34d5871d58ee9b43b80577b8728c948c07f0f"
+    },
+    {
+      "file": "components/CountUp.tsx",
+      "sha256": "c19a807e82dd013df464880111edef2fb394536b06eace37c7147c96df7a93fb"
+    },
+    {
+      "file": "components/DailyTrailCard.tsx",
+      "sha256": "1176d289bdfaf06d5f2c66b66894b2aed7356aca3b922082e4895bf1fb419262"
+    },
+    {
+      "file": "components/EmptyState.tsx",
+      "sha256": "4f628fc1df13eda894b284c0c47fa8fdb331b9bdf71d22b68b251d9911808814"
+    },
+    {
+      "file": "components/FlashcardTrainer.tsx",
+      "sha256": "5d42bdb54990e8b29a064b562678b30c1250c0c5b310bd057f7977780ed059f6"
+    },
+    {
+      "file": "components/FocusPracticeButton.tsx",
+      "sha256": "738dc3d9759894d7ae4c7d27fbbc41bd4460b25670676695b371ea242f908288"
+    },
+    {
+      "file": "components/HomeDashboard.tsx",
+      "sha256": "1b4b269e4795c85f73d6c620175395f23c615c3b64d0ff2c116e09ee6e437341"
+    },
+    {
+      "file": "components/HomeTodayCard.tsx",
+      "sha256": "f7c88acb9838b801b8e33bc22dfea9bf17f71e0a482ea1c6981695ee637c61e9"
+    },
+    {
+      "file": "components/HuntWordsMission.tsx",
+      "sha256": "c0d941d67c8d05f8f1358055691a37f2c00f56b619e5f7bc6a917dab7a578d0e"
+    },
+    {
+      "file": "components/IconBubble.tsx",
+      "sha256": "c1e104a51e357439428062ddaa3ff34ac5d808e8d65535a816740d971f2e59b2"
+    },
+    {
+      "file": "components/LanguageProvider.tsx",
+      "sha256": "ec0d9181d8f4a23515bfc1cf748ea56fd3cdc6fcbba4a2a6e4b5a9014459e3c2"
+    },
+    {
+      "file": "components/LevelPills.tsx",
+      "sha256": "1edc2b260ea05e43e728c1f8ef36c522949f08071b5d91c30b0e632f67746193"
+    },
+    {
+      "file": "components/ListRow.tsx",
+      "sha256": "7c7edd81df47b731c1859393216b77530bfe989400a0515330961765ac31aada"
+    },
+    {
+      "file": "components/LoadingDots.tsx",
+      "sha256": "3cf39e12d03279445e507522f60244ef677e8d700d991e215254ac9db08879b4"
+    },
+    {
+      "file": "components/LoadingScene.tsx",
+      "sha256": "6b2fac1110269463b80e701e6371d026b01b112bedd88e7c5766e825f06b0022"
+    },
+    {
+      "file": "components/LocalizedLoadingScene.tsx",
+      "sha256": "54680c1bb33e0f1169d7f62369de1caaf0364854bc43ffb8a78952541c1c69bc"
+    },
+    {
+      "file": "components/LoginForm.tsx",
+      "sha256": "dc42d017290decc261ef187e25c3c514441030060af295ac186ecdaf74de8dc1"
+    },
+    {
+      "file": "components/LogoutButton.tsx",
+      "sha256": "d98b2733b274a1ac5cff3560ea7a30314820dc75bc07d1aded18270b84f35af3"
+    },
+    {
+      "file": "components/MessageAudioPlayer.tsx",
+      "sha256": "2cf15b180e5edc4133509c3a27b5ee04b512edc330b8ddb5a1b45f678acf6943"
+    },
+    {
+      "file": "components/MessageWordPlayer.tsx",
+      "sha256": "1afe98eeb35d1ce9db8ff714aed1aa1428addff91fa593c38d4ace4ae8549ffc"
+    },
+    {
+      "file": "components/MetricGrid.tsx",
+      "sha256": "470d83a88af7d79c2baf643b0725eed588fab67631739501e6a07805dbecc9c8"
+    },
+    {
+      "file": "components/MilestoneModal.tsx",
+      "sha256": "b3fdb23ec7b5f955bd9ce494938682c598a98bc5ef2e85e879b43a8a88ce5a57"
+    },
+    {
+      "file": "components/MiniChart.tsx",
+      "sha256": "b68af6ca6b2b28d956f3b3bc371c85b8f066bc762c0a282172787f5fed5e8691"
+    },
+    {
+      "file": "components/ModalDialog.tsx",
+      "sha256": "a5347f48863fa3f3cd3c5c967fad753a7c72460c7fb26da793423929e2ff50ae"
+    },
+    {
+      "file": "components/NativeLanguagePreferences.tsx",
+      "sha256": "7f2a86456f24a3ec9f4dc0c2cf2fbf38ead3ffa0a1cb385b9749ecee77577662"
+    },
+    {
+      "file": "components/NewWordsTrainer.tsx",
+      "sha256": "f373f6c212299a50a417139b10ae997f55c3c8060ca2290d134c8881925e7fa8"
+    },
+    {
+      "file": "components/OnboardingForm.tsx",
+      "sha256": "0a1786c7e29a3ff1ee41f87505158a3ea2acdee8dbb337f7a4bf70a365f6095b"
+    },
+    {
+      "file": "components/Pill.tsx",
+      "sha256": "4dafe50a25e1a29b9c834fe8d808531d89b7a769c4f9f40439ca531dfa46faa6"
+    },
+    {
+      "file": "components/ProfilePreferences.tsx",
+      "sha256": "b554cbe82c78ce3716bf496695a385f6ac7e78528aaa32db1bc260edfcfe7bc6"
+    },
+    {
+      "file": "components/PushOptInCard.tsx",
+      "sha256": "95f66271ad2a0d9fcfeccfd3f239d9cbb8e7804b6dfe8674609c9db9ba7ef192"
+    },
+    {
+      "file": "components/PwaRegistration.tsx",
+      "sha256": "22ed7acf7959a728cd5f2d8755e1de3b5f547f6382f1ab00e98752dc1fa56962"
+    },
+    {
+      "file": "components/QuestList.tsx",
+      "sha256": "9b2922592534586e6477c9b7b3feb16b162e6c4b9cf005bb73ec2aaad271cf7e"
+    },
+    {
+      "file": "components/ResetPasswordForm.tsx",
+      "sha256": "96b6821def5f86647739dd99555e5ebcd4e97dfd20a461efe4210f6eee012674"
+    },
+    {
+      "file": "components/ResumoConfetti.tsx",
+      "sha256": "148b2148aa334793da11224417af2943b935ae7dbf56387e83d7da6f13310e0a"
+    },
+    {
+      "file": "components/ResumoPracticeCta.tsx",
+      "sha256": "d1712d92d7c141466faa45307b8aa9e2e09a696d8690b96dd8af7933faaf6d27"
+    },
+    {
+      "file": "components/ScreenHeader.tsx",
+      "sha256": "a57642e39ccf9baed70a5b4358ceb435ce6ae6ff57e7f43148d18dde0f7c303e"
+    },
+    {
+      "file": "components/SectionHeader.tsx",
+      "sha256": "4a291cbcf034fa1f7151f02a9c5f34077c89fd73ea8d5e83c85b236d19723cbd"
+    },
+    {
+      "file": "components/SessionCelebration.tsx",
+      "sha256": "bd35e4f45567bef8960c730ddaba4100a1b9910a4c4947d8bdbb938a7e9cde6d"
+    },
+    {
+      "file": "components/Skeleton.tsx",
+      "sha256": "3b807adfacb13460afb860f09a1cd8f1962634b9b62534c8c58e515dcf8ca7da"
+    },
+    {
+      "file": "components/SkipLink.tsx",
+      "sha256": "72b076307572a7c2673e7edf4ad8b591698bfdf4dde93f863f15cb6d25e23e8a"
+    },
+    {
+      "file": "components/SpiralSpinner.tsx",
+      "sha256": "642e75dc212ae4e9dfb65e2731132ec9bbefc21f05088bbd39177e19dad832cf"
+    },
+    {
+      "file": "components/StartFlashcardsWithWords.tsx",
+      "sha256": "0fbec9c6305d1ae4b6e0e1d19eff9ef6dffa53c7d6990841c7758d20809d3141"
+    },
+    {
+      "file": "components/StreakPill.tsx",
+      "sha256": "61628b6e07b4fcfcdc1715bea16341054654c5f39e969489dc9a48db1b561b3e"
+    },
+    {
+      "file": "components/TalkitoIcon.tsx",
+      "sha256": "b9f53b9825c50031b50291487a683f5bcc9f5646b756267fb3421a72f5550ead"
+    },
+    {
+      "file": "components/TeacherChatPanel.tsx",
+      "sha256": "ae136268017bf2f1c37168e7bf4f36d77451d11f2ca329d50f13587a8bd573bb"
+    },
+    {
+      "file": "components/TranslationButton.tsx",
+      "sha256": "bebacccb53d359904860c42b0ca2b09b522cdf0f062967aa061e6582dad72ec6"
+    },
+    {
+      "file": "components/UnboxingCard.tsx",
+      "sha256": "767bf509a5d2042f5dd892f1c14de426878d5a721de912040e3bf4943b0d0af9"
+    },
+    {
+      "file": "components/VocabularyPicker.tsx",
+      "sha256": "be0a61bb9e5eebd0562a113618843424d88aaaf6c693c62988326c43fd835e5a"
+    },
+    {
+      "file": "components/VoiceButton.tsx",
+      "sha256": "3b5ecf440f20355bc9ed20a5c02167eaeca173d5fb97a135b6d3f608e783ed1f"
+    },
+    {
+      "file": "components/WordPracticeButton.tsx",
+      "sha256": "3adeadeef69e2b3b923faeb1e600d9a8a53b52206cc17606409d354233135d46"
+    },
+    {
+      "file": "components/WordSensesSection.tsx",
+      "sha256": "24e4dd510bcb087271badb09193cc7b71fb9bed70740c0b3a3188041cd884daf"
+    },
+    {
+      "file": "components/server-ui.ts",
+      "sha256": "629dc5d1049eb9cfee731c5ca41b15ad63776a838aa7802beeec5196d78736d4"
+    },
+    {
+      "file": "components/voice-shared.ts",
+      "sha256": "fc3badd44b024675365220d37d999aa52c5c1861a332c908f5237683e7d47a9e"
+    },
+    {
+      "file": "data/mock.ts",
+      "sha256": "9470017983f916412731324a0e46cd1de101331af859f5436f23aa9e4e4064fa"
+    },
+    {
+      "file": "eslint.config.mjs",
+      "sha256": "4113e696bb7ae4f3ab6bfabaf3280e18e8726a5b6ea1a4cf2434e46c67684394"
+    },
+    {
+      "file": "lib/ai/client.ts",
+      "sha256": "2e8824bc786d15909fa87589050848b3afa625dc4b66395b99b69230391be2f8"
+    },
+    {
+      "file": "lib/ai/config.ts",
+      "sha256": "be58c85046bb2d1061bf630250ebd059769f974e9b52bfab649ab46ff740d2a0"
+    },
+    {
+      "file": "lib/ai/content-safety.ts",
+      "sha256": "8bc93a45ad907875558944a9dd2c1437323f009c42345c3e04f296a95c9da697"
+    },
+    {
+      "file": "lib/ai/model-settings.ts",
+      "sha256": "7093e01321e714901a51c6f392e50f5a1f6ee3bd310c5d2587763bca34b56bee"
+    },
+    {
+      "file": "lib/ai/openrouter-config.ts",
+      "sha256": "67bd03092fe0af2f62bce28d5bf8878b5326a4bbef18dd48429e81a5b6fdb915"
+    },
+    {
+      "file": "lib/api/rate-limit.ts",
+      "sha256": "53522ce74e44abe1d86cbcdbec9525af8d3c15352c98f22322e5278eb3b59589"
+    },
+    {
+      "file": "lib/api/responses.ts",
+      "sha256": "da8c5fe4e15dce2fc2c6a76bea8a707d08128723fbe0296e7ace8fdfb292061f"
+    },
+    {
+      "file": "lib/auth/request-context.ts",
+      "sha256": "a0a8b82a6b47f47c0a2c6770d8bda3a04b3f4182609c2eea9fc758c3e6b741e6"
+    },
+    {
+      "file": "lib/client/combo-tracker.ts",
+      "sha256": "e4057845278a1a55bd6de58325899102b8c00707a52b1dbbd9dc5789e0e434bc"
+    },
+    {
+      "file": "lib/client/confetti.ts",
+      "sha256": "5c2ea5938ba1c5b8b3f229de55933d73174e1eb31fb0e64554a0a22bfa31a4be"
+    },
+    {
+      "file": "lib/client/haptics.ts",
+      "sha256": "f734b0820e64c69c5fcbb1d5c3a04e227a639665809d5b66269974e9954ac2cc"
+    },
+    {
+      "file": "lib/client/ui-sound.ts",
+      "sha256": "4051dd1ef3c1efbedd874b7b366769f651c468d0aa2b9fd6cdb704a52a7ca070"
+    },
+    {
+      "file": "lib/env.ts",
+      "sha256": "378429d61b8afbfc9fb1a62bdadbc6bf6d41268abfa216db8845f7526d3ccced"
+    },
+    {
+      "file": "lib/i18n/format.ts",
+      "sha256": "056a0a6ced0ad250cb508ea2566829cb8abab3977200e63fe1cf616eb364f114"
+    },
+    {
+      "file": "lib/i18n/request.ts",
+      "sha256": "8dd8086def75ece833b6264eeeeadf4978db24b6c8f6d1b8207c9a344bd2e875"
+    },
+    {
+      "file": "lib/kokoro/audio-integrity.ts",
+      "sha256": "e0b11b60dd246f7b8939a385df7bff681a39f22ec5ad8a3644ddd188bb24c601"
+    },
+    {
+      "file": "lib/kokoro/audio-range.ts",
+      "sha256": "9dcad779d3bea384d90b47673664bd885274ec4336e5e953c9d196904cc91133"
+    },
+    {
+      "file": "lib/kokoro/cache.ts",
+      "sha256": "085df2d42b3f0efb2c32c4b0dc707780f526265d0b8d55e5d2f7ba68d48c0984"
+    },
+    {
+      "file": "lib/kokoro/client.ts",
+      "sha256": "4731d454bc956c527d440b765f71de474bb38a2ea9463b198b98b4c673f8cb55"
+    },
+    {
+      "file": "lib/kokoro/config.ts",
+      "sha256": "6a25f0e651b03f058bec7a14ac40b710aef005971dd66927760ee1203cee0a1c"
+    },
+    {
+      "file": "lib/kokoro/transient-stream.ts",
+      "sha256": "fa71910c9eff887a43d88c49e63ec554f6d685df9fb9dba68dd2530b253823e3"
+    },
+    {
+      "file": "lib/kokoro/validation.ts",
+      "sha256": "5825eeef36715bc7061d4b012a7a3d34b442292c40864191125a323d24b7a678"
+    },
+    {
+      "file": "lib/kokoro/voices.ts",
+      "sha256": "160cff217f3c6339dba213a6c9e4a4e2ad167d17c1514929a001aafeb111672f"
+    },
+    {
+      "file": "lib/learning/access.ts",
+      "sha256": "01eac60df274a911c03b84c48df5316aa0e37e1f37f1e0b8bb2d3d4d0928c549"
+    },
+    {
+      "file": "lib/learning/account.ts",
+      "sha256": "2ce2970675de3043d3e477514226399d5cb027e43d5d8f6899e732679acaed68"
+    },
+    {
+      "file": "lib/learning/achievements.ts",
+      "sha256": "1cc04ef9294c97e7a48e00044f34bcc3948996c3414ce33354b59fb3ea51fd01"
+    },
+    {
+      "file": "lib/learning/audio-policy.ts",
+      "sha256": "495b532f694ef94bfd977e214a76b8a0c7dcfd8be51c6a4a7b3f647da62c160b"
+    },
+    {
+      "file": "lib/learning/audio-prefetch.ts",
+      "sha256": "70d4786d5d30cf3db89eaa799ae8277ad6a321df8eedac249e1be8df17a7db33"
+    },
+    {
+      "file": "lib/learning/captions.ts",
+      "sha256": "46e186f598f87f8d408bfcdd82936e188ca179519557dcf31e3d38a8f826d643"
+    },
+    {
+      "file": "lib/learning/charts.ts",
+      "sha256": "a81bad9e3a26a42b5a4491690695bd2e578688cda62c49909950a23d5cbacc24"
+    },
+    {
+      "file": "lib/learning/chat-contracts.ts",
+      "sha256": "1c8aa83a8b41d1a4e63343e6cfa3f5834ab4cf52613efb1ea2c77d7b5cfd6658"
+    },
+    {
+      "file": "lib/learning/chat-elapsed.ts",
+      "sha256": "a1a80d3c661e54bcc0d912f466b74bd578237369fbf5529d73a79c1d5756951a"
+    },
+    {
+      "file": "lib/learning/chat-text.ts",
+      "sha256": "51daa5299ad503f53c14546728e6de320138b3f30ba563ba733fba255cbff8cb"
+    },
+    {
+      "file": "lib/learning/content-reports.ts",
+      "sha256": "7e806cecc60b56e77059dc127bebc7bd96da8f78c4ca3adb2b9ec48cfb007f46"
+    },
+    {
+      "file": "lib/learning/conversation-state.ts",
+      "sha256": "9de7a60566b779d3876b108c0a808e2a70bcb99a0e7822645976adf6679124ef"
+    },
+    {
+      "file": "lib/learning/conversation-teacher.ts",
+      "sha256": "4165b814fc51b9ed0b02fd0f249edbb439f428fc10c378723112b5e9042dffcc"
+    },
+    {
+      "file": "lib/learning/conversations.ts",
+      "sha256": "bb0010a7a10a9f3db5ce735c8e72dd4b5c17c2df53c2a46f3d9cc67a31f73ef1"
+    },
+    {
+      "file": "lib/learning/correction-explanation.ts",
+      "sha256": "b49fc6e785b7dd052e38743e9e8cae5af5637bfb36a98418f4300e303773aa9e"
+    },
+    {
+      "file": "lib/learning/correction-scope.ts",
+      "sha256": "f4135dc688d961b15f2ca0f9f020fa6f1d986649afdec5a4aafb9b81e9e6b168"
+    },
+    {
+      "file": "lib/learning/daily-goal.ts",
+      "sha256": "5c9b5b4cbea50d870b0fbfb89a7fd442caaa8689b50badee367eb9c1a206b229"
+    },
+    {
+      "file": "lib/learning/daily-queue.ts",
+      "sha256": "427015ad43b4fbc0515b81e34dda342ab6ba3b10d0ee95795495b3f5a393c066"
+    },
+    {
+      "file": "lib/learning/export.ts",
+      "sha256": "2fd5ae1782fd7bf5300594faaaed1cea873c7ad7970de841a20edd5140b65de0"
+    },
+    {
+      "file": "lib/learning/feedback.ts",
+      "sha256": "514d92427ed5d046e93e98a7844f375dcb8bc3675b0f7e88df9820e280865aaa"
+    },
+    {
+      "file": "lib/learning/flashcard-answer.ts",
+      "sha256": "3e7abb1b31c27170e2260beffa8fea9cf1be9b1b7583990d5b7660974c41c293"
+    },
+    {
+      "file": "lib/learning/flashcard-contracts.ts",
+      "sha256": "87f42faf6a148f101e18b1ad41052f1920939b334af4b9ba48309d3e68e93b39"
+    },
+    {
+      "file": "lib/learning/flashcard-observability.ts",
+      "sha256": "be8cb1173fbc5195647c7e7ea53fe8bcf97f9f1396e2d184688660a3d84aa135"
+    },
+    {
+      "file": "lib/learning/flashcard-queue.ts",
+      "sha256": "7c495b10fc6976446fea257fe9b05851380c61c86e4f17bf8c2774b7b1c9e3ee"
+    },
+    {
+      "file": "lib/learning/flashcard-type-selection.ts",
+      "sha256": "c1ea683bd5c66a1472c109a5c079ad801a97629688418f826a2df4b1cca0f425"
+    },
+    {
+      "file": "lib/learning/flashcards.ts",
+      "sha256": "961248ad3fe8c8250699367fa46a4d027183e456f2092f4e1225318b4397ba44"
+    },
+    {
+      "file": "lib/learning/home.ts",
+      "sha256": "469ba46cd1c7125442ed949ddfc0a618772ff246e0c1d9bc8bebf0766628ba18"
+    },
+    {
+      "file": "lib/learning/inline-correction.ts",
+      "sha256": "8538f12ce18956c07cde00777c2292f24e665240530c0b107494da345edc922b"
+    },
+    {
+      "file": "lib/learning/language-context.ts",
+      "sha256": "8500f7eef8210a446375753f17a90423fd17554fa7fe1e828c2292e9eb54fe45"
+    },
+    {
+      "file": "lib/learning/level.ts",
+      "sha256": "2e05c84e575734d1b979322f10184d3b044850e5de4e87079d64c2f1dd368fc0"
+    },
+    {
+      "file": "lib/learning/levels.ts",
+      "sha256": "6823e5acbc1794191fe7903bb30f18c034da35ac3ee51caee20c2bd71703329c"
+    },
+    {
+      "file": "lib/learning/manual-sense-match.ts",
+      "sha256": "3bc89a646d57a4f65c2ce4a4a713116a977c78698d24f2445d7662d93a0a60cf"
+    },
+    {
+      "file": "lib/learning/meaning-verification-store.ts",
+      "sha256": "6a55588508c1bb8a851aa49c1f1b3a46350acadfcfb4b6183590fc386e22bc1b"
+    },
+    {
+      "file": "lib/learning/meaning-verification.ts",
+      "sha256": "9b9ea53f7ef700a2a08925df036ba141ec0d1375b049cebd21c6d62c1be1d77e"
+    },
+    {
+      "file": "lib/learning/native-language.ts",
+      "sha256": "9d8f5cec4069a7e97d800f2d268bf6d3e6dfc6dad1580b14863d49d802bdf632"
+    },
+    {
+      "file": "lib/learning/new-words-contracts.ts",
+      "sha256": "278edaed2e6512343368067fa10dedab25bf0b434539d18df1a31734816f4e1b"
+    },
+    {
+      "file": "lib/learning/new-words-validation.ts",
+      "sha256": "d915600163a9b4d039a7f48e9be9ec6d7acb151afb2b45a89aa69e06e3e500c3"
+    },
+    {
+      "file": "lib/learning/new-words.ts",
+      "sha256": "36f6e252267940663a909c9a1af711d7e31b8a848ea8a7380e7b76865d8b9828"
+    },
+    {
+      "file": "lib/learning/pagination.ts",
+      "sha256": "946a21cc905d97eeb16a923e190676929dc2f78b493f05ef2511c34bc1a55863"
+    },
+    {
+      "file": "lib/learning/practice-activity.ts",
+      "sha256": "374bc475e53bbd2694778a9036aded721fa5431c969de43b0d0335ad00e3994c"
+    },
+    {
+      "file": "lib/learning/profile.ts",
+      "sha256": "5cd3404b19a7aa8760d31fe5e5361cefecd1a3b3893c80dc1fb9fdba8bbf5ebf"
+    },
+    {
+      "file": "lib/learning/progress.ts",
+      "sha256": "d997ac8b5098c34752629426f457769f8ef3b614d2757e3136a5e1f95d8bee76"
+    },
+    {
+      "file": "lib/learning/progressive-audio.ts",
+      "sha256": "db145fd7bc489b5154f3a00c2f4e843a0d37edfd91558ffcaacf4c7026dae3e4"
+    },
+    {
+      "file": "lib/learning/quests.ts",
+      "sha256": "f5e9ad9e12bc84b9182d945ea25268ee4fb44f3a3a839b427fbb8c66e6364a4a"
+    },
+    {
+      "file": "lib/learning/quick-actions.ts",
+      "sha256": "47c2a31c8c1b791d1eea4b998e497fb1a63052f36c4914ddd114253fed952235"
+    },
+    {
+      "file": "lib/learning/seamless-audio.ts",
+      "sha256": "d28be5b87974e79adb80acf1611208e1568f71d3e0e5c9f9be37df195b1da886"
+    },
+    {
+      "file": "lib/learning/selection-explanation.ts",
+      "sha256": "a56b9775bd881eedba724bc72ed3ff8256752fc67a9e3ced26f86c2c4ebdf4a5"
+    },
+    {
+      "file": "lib/learning/selection-ui.ts",
+      "sha256": "284d131e816286eec7bed77e7ff9da71c9ddc7d839ba04a4df5f66fce0d0a827"
+    },
+    {
+      "file": "lib/learning/sense-identity-match.ts",
+      "sha256": "ff30dd42740a6226b655cc43ac28c0f0cf5ab1151aa40b4c95db057c6ab07b0e"
+    },
+    {
+      "file": "lib/learning/sense-localizations.ts",
+      "sha256": "da599e4c6aec40635e3b7749238dff44d9d6cb75464a511c2e4fbcae016bdf2e"
+    },
+    {
+      "file": "lib/learning/sentence-validation.ts",
+      "sha256": "ab71176543f0d5f2dfa6bb41a837ba5ebe4843327568a454b8d50e8ea7a78ed7"
+    },
+    {
+      "file": "lib/learning/sentences.ts",
+      "sha256": "6acec33d6350226cb00ffe23c9a73759237df08feb8aa1ee15d2b011fe88fb34"
+    },
+    {
+      "file": "lib/learning/spaced-repetition.ts",
+      "sha256": "3a22dc2e404c0237f734e27d5b8307d5714e8974346a293c07cabf39cd2868e0"
+    },
+    {
+      "file": "lib/learning/speech-cleanup.ts",
+      "sha256": "ad583c2ec883c533e8ff6a09a9371925ead8b0a82775a3ccf0c66960907e04e0"
+    },
+    {
+      "file": "lib/learning/speech.ts",
+      "sha256": "e21c063510e538f1e578c4c6fc729fc1afc27c75f89e15147bd4e8d63dac1095"
+    },
+    {
+      "file": "lib/learning/streak-milestone-ack.ts",
+      "sha256": "1f57aa58a5395d2bdbf46f8c66bc2f01d4b83af9e7e3700c52e26c31d246e1ee"
+    },
+    {
+      "file": "lib/learning/streak.ts",
+      "sha256": "e28a3429d7f4f31d8e41ae9d8323cbb03b533672dff353223e87b46c56f453bd"
+    },
+    {
+      "file": "lib/learning/tenant-operation-lock.ts",
+      "sha256": "e8726d09ac21aea7c11b1252c99dad747a7509ea5ace293dd1c877f1208252e2"
+    },
+    {
+      "file": "lib/learning/topics.ts",
+      "sha256": "9b33887d8c563bd94924c0b3678bd59ce1bcd75c57e5a039cc7741f6b6a688e8"
+    },
+    {
+      "file": "lib/learning/translation-request.ts",
+      "sha256": "9444f1c0d774647f56dc37f44b73b476ef693573adcb9614f61182f62799f543"
+    },
+    {
+      "file": "lib/learning/translation.ts",
+      "sha256": "a7ddeac5e627356d68be54468e436d2a61f3df25811de4b9ec9de47266362ce1"
+    },
+    {
+      "file": "lib/learning/tutor-context.ts",
+      "sha256": "6d879c73caf5909f4e32063cedf9927c5bc1a42b0d681e22b556cacbda081457"
+    },
+    {
+      "file": "lib/learning/tz.ts",
+      "sha256": "91f24b453053a62f43a4afb3048841be56a160f21a34bef2d1763dc816ac4df8"
+    },
+    {
+      "file": "lib/learning/verified-review-senses.ts",
+      "sha256": "c23770b17a885436feafd57f005bc4018c1607f71bab6c8b7f05763bb868d887"
+    },
+    {
+      "file": "lib/learning/vocabulary-picker-ui.ts",
+      "sha256": "03c864ef1386f23c82903159d5882aba8899fafd21f16f9a6d6d81795105356b"
+    },
+    {
+      "file": "lib/learning/vocabulary-selection.ts",
+      "sha256": "2bddd9a89e4a05b15f4897fbad661c4ff7bedcd55b89268985ce09580ecfe97b"
+    },
+    {
+      "file": "lib/learning/word-hunting.ts",
+      "sha256": "16884d7c3be50b9eaf1a69b36ed31835a896987aa118cfe89aaf4b0857bfb9a2"
+    },
+    {
+      "file": "lib/learning/word-rarity.ts",
+      "sha256": "442b43534e71b7fc5c0ea0802b3eee3c22d376c435e0248dda1ba112eb004a97"
+    },
+    {
+      "file": "lib/learning/word-senses.ts",
+      "sha256": "30bd65ca313c25c98002a93a4c258c0a54bb7991ca416638dfcd3d556c2c1762"
+    },
+    {
+      "file": "lib/learning/words-page-v2.ts",
+      "sha256": "3ad04f34b735392ade9539ef4f7377c5e5029f22d1a0b61b62b3b5f2f19e2253"
+    },
+    {
+      "file": "lib/learning/words.ts",
+      "sha256": "a5c31ca3fb2f9c24a8f664bd26c6a027e508100600d3586479ab4ee1a38bc21d"
+    },
+    {
+      "file": "lib/learning/xp.ts",
+      "sha256": "30567b42cb420c33b80bba28d3701d89869aa687e5b0ed676647d984b0b69667"
+    },
+    {
+      "file": "lib/plural.ts",
+      "sha256": "d15e04e3cf5939c09bded11896d4778223364f23e3295b24f9b118e34196a09d"
+    },
+    {
+      "file": "lib/settings/status.ts",
+      "sha256": "6bae8fcf5af65dfbbb721248796a06076738fe58bc94d7ec2bcefa97b0c39598"
+    },
+    {
+      "file": "lib/supabase/admin.ts",
+      "sha256": "5132ab49bf21ee0ab63e3ae0d8fc08ee9269dab43f31a614e05f8e65139e7c3b"
+    },
+    {
+      "file": "lib/supabase/client.ts",
+      "sha256": "10214ae3fa9523d1d0db8cb0c67b15485eb020d26e759a5aac6ba60dc71bd9c0"
+    },
+    {
+      "file": "lib/supabase/config.ts",
+      "sha256": "05cb0d34ea563338fe7d7c7582fd771d9e986c2814e9512500dd62ccfb2f06e6"
+    },
+    {
+      "file": "lib/supabase/middleware.ts",
+      "sha256": "810e55c1cf91a1c6e115e6f05411210c8555dae41b3813767568e89aac06a844"
+    },
+    {
+      "file": "lib/supabase/server.ts",
+      "sha256": "d7d357f3f36fcb1bda30fb24ca3c4faa48c9c11938461368bb08c35670b8197e"
+    },
+    {
+      "file": "lib/supabase/tables.json",
+      "sha256": "2f1f6358758f32478482944ed05993d07124cedfd9cf0e79634b42a903f8a605"
+    },
+    {
+      "file": "lib/supabase/tables.ts",
+      "sha256": "df720b899eccf1e816c2a4bd16bcfdc6533e3d6f891dc89271ef8a9e719668db"
+    },
+    {
+      "file": "lib/tts/deepinfra-kokoro/client.ts",
+      "sha256": "1192af6aa948f892f449a9ab91aeeb385cccc6e58a62e780048bb24fff6e9470"
+    },
+    {
+      "file": "lib/tts/deepinfra-kokoro/config.ts",
+      "sha256": "e955efbfc83f80ed923e166462374e5c5590949eebdb4f430cb3387065c4f55a"
+    },
+    {
+      "file": "lib/tts/deepinfra-kokoro/fallback.ts",
+      "sha256": "2bcd7659f1c52939998021787379fca2e6842ee925b2fd1f196f05db03682ab9"
+    },
+    {
+      "file": "lib/tts/deepinfra-kokoro/provider.ts",
+      "sha256": "a8430e62f7025a7d13e881306957fb39a120fe18180c567f25510afa73bff1d5"
+    },
+    {
+      "file": "lib/tts/deepinfra/client.ts",
+      "sha256": "66410807e0780bc3ce0aa0f70a7d790606a9280285301bcdc804c272fafddcf8"
+    },
+    {
+      "file": "lib/tts/deepinfra/config.ts",
+      "sha256": "4805f09fa2bab9484c75c21a4521f21fdd519a7dcc07dc993cb5e7d326eef6d9"
+    },
+    {
+      "file": "lib/tts/deepinfra/provider.ts",
+      "sha256": "b8497035ab8ccbc3f275e7693eed55f837897fe0166bfbe14a0bbb84da316e88"
+    },
+    {
+      "file": "lib/tts/factory.ts",
+      "sha256": "21f15f5d52719117142bbd3f9889b2b287fadbce7dcd592d3761be9583f6fd00"
+    },
+    {
+      "file": "lib/tts/index.ts",
+      "sha256": "9724de5ee47c15e8834dbf51b9e6c5b6a390bd684f78d41c37ee97a6e24754c3"
+    },
+    {
+      "file": "lib/tts/kokoro/provider.ts",
+      "sha256": "9dbbdb326aac2144bb2ed937337c6bd2ccaafff6d1db1c574f00a8ad04f326c2"
+    },
+    {
+      "file": "lib/tts/openrouter/audio.ts",
+      "sha256": "b241987b5c41a1ee80cd6d844863c6cc1dd9ec5f651276625720eb5526ea2319"
+    },
+    {
+      "file": "lib/tts/openrouter/config.ts",
+      "sha256": "7b52b7a416cc657914bed423faff0738ba5cb32b321d171756e9fd90f79c7f2d"
+    },
+    {
+      "file": "lib/tts/openrouter/provider.ts",
+      "sha256": "0de316f600e40527279f79fb36383c3f69d525ba2049ed7444ecb6965a10304c"
+    },
+    {
+      "file": "lib/tts/types.ts",
+      "sha256": "8154bbf0a92e3267bd7b24fe4e1183fa8c307a8f589d066f41286927d448b454"
+    },
+    {
+      "file": "middleware.ts",
+      "sha256": "1aa97cb97e49f55d27b1492022a64d3fbd5ee7e73bb4bc82caf3e5af6f04b700"
+    },
+    {
+      "file": "next-env.d.ts",
+      "sha256": "85ae5aee75f011967cf2d25cbc342f62d69314e9d925f7f4aa3456fc2cffcca6"
+    },
+    {
+      "file": "next.config.mjs",
+      "sha256": "35a474cb59e554f73084d3bdfc3ef0395e804bdcdd35ec902d8fa7d1b7db6ae8"
+    },
+    {
+      "file": "package-lock.json",
+      "sha256": "967a3f40957f5418ba5a4cd6f985e1fc4e3eb926a47418eb0417c2fde25ff424"
+    },
+    {
+      "file": "package.json",
+      "sha256": "1a3bf8cc417775380354c2e84d8ec1513449c885df2c7681c9cb74b78be45ecb"
+    },
+    {
+      "file": "packages/contracts/package.json",
+      "sha256": "aeceec6ff6fc83b53d22118eff0226f2f89e72e70cb503653c7a90a937bff52a"
+    },
+    {
+      "file": "packages/contracts/src/audio-policy.ts",
+      "sha256": "ddfa57e33d3704b542102796460f7b1ac67b9fd4bb609b4878679b847145b36e"
+    },
+    {
+      "file": "packages/contracts/src/captioning.ts",
+      "sha256": "16a45d82ce0a63934483493412e88e21d77626c1fea1b186b893726520d6492a"
+    },
+    {
+      "file": "packages/contracts/src/charts.ts",
+      "sha256": "785710de56ffcf60c11039246d0615c7a35ac0f64bc617672bdc1ec1f6a97ab3"
+    },
+    {
+      "file": "packages/contracts/src/chat.ts",
+      "sha256": "de4761f25eb6ef514020fdc34516708337976f237ed9521646017327edfbbecb"
+    },
+    {
+      "file": "packages/contracts/src/design-tokens.ts",
+      "sha256": "60d2db3c3ad517cf9e92533c088c6722f7f2d607ce89b65a8d6132881db94b05"
+    },
+    {
+      "file": "packages/contracts/src/flashcard-rules.ts",
+      "sha256": "de37f541b0f2e45e61ccad45196a1081afc45c3ae40f8427c0dcfdd6ee7d867a"
+    },
+    {
+      "file": "packages/contracts/src/flashcards.ts",
+      "sha256": "7210aebd039cb71984cdf786878bcc5c04e6a7958ea3ca9870519a4b722a7674"
+    },
+    {
+      "file": "packages/contracts/src/gamification.ts",
+      "sha256": "addf8f811b33f68e3a0360a431aa84cd7dc48de3f9bf204974fe5d1ad39375d6"
+    },
+    {
+      "file": "packages/contracts/src/i18n/api-errors.ts",
+      "sha256": "af89e07f2cba89377b1a3a40d68712a1aed2add01e542367ec0878fbd929a3c9"
+    },
+    {
+      "file": "packages/contracts/src/i18n/en.ts",
+      "sha256": "73c3fd44277091217c3d6ded1dd14f30c8991665ec7e791766259ce3d56718d0"
+    },
+    {
+      "file": "packages/contracts/src/i18n/es.ts",
+      "sha256": "5f59085fc6704ec06e1ff11dd23fe94791167de0463a1ad8d6d99a807390ff1b"
+    },
+    {
+      "file": "packages/contracts/src/i18n/index.ts",
+      "sha256": "5718ad5baf46f068dad0b46d1abdc19711c2496d6f12bda0df56f757768ccd24"
+    },
+    {
+      "file": "packages/contracts/src/i18n/mobile-account-en.ts",
+      "sha256": "90d67d5faad9777f1eaa222b35d2db46a5583800336f806cb51dad0f60c13f4d"
+    },
+    {
+      "file": "packages/contracts/src/i18n/mobile-account-es.ts",
+      "sha256": "63194fc3aee5457584b5156d31c8ceed16026524be7a09c233556e5eb0a6e9e6"
+    },
+    {
+      "file": "packages/contracts/src/i18n/mobile-account-pt-BR.ts",
+      "sha256": "a5b7fb9abecc983badcf6e84783f0fb492ba708a1c3517a62899eddffeb0d9ae"
+    },
+    {
+      "file": "packages/contracts/src/i18n/mobile-learning-en.ts",
+      "sha256": "4d26f6ce5093187eaf0dbd91ca6e169055c15676251a2636138a4dd851033044"
+    },
+    {
+      "file": "packages/contracts/src/i18n/mobile-learning-es.ts",
+      "sha256": "b22de2ba75da464687e125d9624765083bf5735d6b03a441ac05f3f3bd9e82a1"
+    },
+    {
+      "file": "packages/contracts/src/i18n/mobile-learning-pt-BR.ts",
+      "sha256": "6a6ed130b720a833ce8eab19e89d7fa2fe71dc5c38f25ce5e8c93fc613b5f047"
+    },
+    {
+      "file": "packages/contracts/src/i18n/pt-BR.ts",
+      "sha256": "0a1bba2cb9eb9273ec6ffcfad5c287f85741f2714e2a0c83046d84629603744a"
+    },
+    {
+      "file": "packages/contracts/src/i18n/server-ui-en.ts",
+      "sha256": "c282abe7dd99f53ec7192b0847693c3b1d858d0b123d64bcc6f36e34d0febf6e"
+    },
+    {
+      "file": "packages/contracts/src/i18n/server-ui-es.ts",
+      "sha256": "7a0e5c5e2f5fca6e1816af3d8157172195986a757de8141a911e3527becc015f"
+    },
+    {
+      "file": "packages/contracts/src/i18n/server-ui-pt-BR.ts",
+      "sha256": "f39eea04fa06c7fd0c9c12ca0b1bdd1a49fe946a39bea900addc295c073efd53"
+    },
+    {
+      "file": "packages/contracts/src/i18n/types.ts",
+      "sha256": "2bf36d912dc01932d9984aafd17242e5af3db3129cde14c9b049b8070486504b"
+    },
+    {
+      "file": "packages/contracts/src/i18n/web-ui-en.ts",
+      "sha256": "b99bcbaf4bd61bba19206a9df5e82456b5e2315a67e805d8c09195f397d5850d"
+    },
+    {
+      "file": "packages/contracts/src/i18n/web-ui-es.ts",
+      "sha256": "ea8069294b06127f9044cf4242c42b9d6e9a4c47f2ad44152bf94016adf8ae19"
+    },
+    {
+      "file": "packages/contracts/src/i18n/web-ui-pt-BR.ts",
+      "sha256": "b85b8e7a6e0d30fdd8cbc3b700a87e1e8902d19b412013cf43489a7aac5fb1e9"
+    },
+    {
+      "file": "packages/contracts/src/index.ts",
+      "sha256": "50d59f989289b8da94b051f1833d454563a0ea6b5949823c22d5cd85c69d7b99"
+    },
+    {
+      "file": "packages/contracts/src/languages.ts",
+      "sha256": "4a2d5a30aa429e1c4543e58e33dbed40b93e013ce510d86d6656a1a9bf75101a"
+    },
+    {
+      "file": "packages/contracts/src/profile.ts",
+      "sha256": "e4803cec02843af0d5347700a16269c9204a91a992b5183cf49289de04c9422e"
+    },
+    {
+      "file": "packages/contracts/src/sentence-segmentation.ts",
+      "sha256": "ce25ee4f0e9352157cf04067a51f4cbb5817d27e632fa99b67212ac5b7b1a1d1"
+    },
+    {
+      "file": "packages/contracts/src/vocabulary.ts",
+      "sha256": "276fbe42d967540696dfa33d886275122b662969bcb36c38aa86e17f8c539a9a"
+    },
+    {
+      "file": "packages/contracts/src/words.ts",
+      "sha256": "9c2c35016fca3e1057b52f5f5882e173b991671a07cd03ff9d038e8b0d2c286a"
+    },
+    {
+      "file": "public/apple-touch-icon.png",
+      "sha256": "025522c4e63a74d6105f3c2aa6ec0c4dff9906ae3990a7aac0a81b6d9a507d8b"
+    },
+    {
+      "file": "public/assets/icons/talkito/alert-badge.png",
+      "sha256": "878e2a401a4c5ddb73059b82cd5a9b3cd2c1ae18df55a27ae6548c8a55f2a4c3"
+    },
+    {
+      "file": "public/assets/icons/talkito/badge-essential.png",
+      "sha256": "f57d031ad8a10babe325ae67a44d00332fd1caf54211c0f17937308b506e0224"
+    },
+    {
+      "file": "public/assets/icons/talkito/badge-native.png",
+      "sha256": "6d4fa5f46635dec87b47df9c28fdb2d2ae1e5bdc590a67b18e18942ba1ec19ef"
+    },
+    {
+      "file": "public/assets/icons/talkito/badge-power.png",
+      "sha256": "38d470133e3d37825d8aab8c54c57cff4534e71efb1ed6106ef3d7739bae6dfe"
+    },
+    {
+      "file": "public/assets/icons/talkito/book-open.png",
+      "sha256": "0de34c5d0d79f4b70a46abc6ed7f453db122addd5a64889f681af7a96ef6b435"
+    },
+    {
+      "file": "public/assets/icons/talkito/bot-chameleon.png",
+      "sha256": "32f958f39e30d201b87e9c39673ab40fd4187da1dca1d3592795f013b91203be"
+    },
+    {
+      "file": "public/assets/icons/talkito/brain.png",
+      "sha256": "4b25b5543a7eff37a8d779f53943d90da98bafe2ee148da0f3dce52453cbd107"
+    },
+    {
+      "file": "public/assets/icons/talkito/calendar-desk.png",
+      "sha256": "25ef1b92d4c2f26b949b258aa871deb1bebd15d3ebb83b1da7686456f0aca348"
+    },
+    {
+      "file": "public/assets/icons/talkito/chameleon-standing.png",
+      "sha256": "9790a59c76be148c170c90a0906a1a1e40f148c665c0103e61ab59cecb1a898d"
+    },
+    {
+      "file": "public/assets/icons/talkito/check-stamp.png",
+      "sha256": "c2662f658cbdf0676886f496cce3fe4e8c360cfaa8e4717c092d344ea1c4a507"
+    },
+    {
+      "file": "public/assets/icons/talkito/clock-timer.png",
+      "sha256": "c511cd846069e9b41cb7f9246df70191f0b77a3a192353c9b1ed11246f6b22e8"
+    },
+    {
+      "file": "public/assets/icons/talkito/growth-stairs.png",
+      "sha256": "5b4845bce75efb788f7eae1f1ba7d68fa3183bb6abe61a02bfcb4dffe16d0ac2"
+    },
+    {
+      "file": "public/assets/icons/talkito/lightbulb.png",
+      "sha256": "9239879d202cbf3b83c2a8caadf6bb438e231260176e6b2360510537e4f9ebc0"
+    },
+    {
+      "file": "public/assets/icons/talkito/lightning.png",
+      "sha256": "3872542b567072f1d8c2dd1d405de120d4f5d8e2be0bb3e019885567a59e7ab9"
+    },
+    {
+      "file": "public/assets/icons/talkito/listening-bubble.png",
+      "sha256": "e890fd973aad9dc2bd3ec0e8af5705801320643d89f9788ccc8f5fbc63f2fda9"
+    },
+    {
+      "file": "public/assets/icons/talkito/lock-gold.png",
+      "sha256": "850a10a8d9e608c9499e2ab7771188ffeba0c78c368466c36696506a12b0a45b"
+    },
+    {
+      "file": "public/assets/icons/talkito/microphone.png",
+      "sha256": "c9cdd704ddc0829f588284902bc83fd7725f73c1b22b8147322b6062ce3c3bea"
+    },
+    {
+      "file": "public/assets/icons/talkito/party-popper.png",
+      "sha256": "92ab375580496f1ca7e83e57a554309097027edb36c1b14b9e05060541172f82"
+    },
+    {
+      "file": "public/assets/icons/talkito/remote-laptop.png",
+      "sha256": "3481c062cde2df163c28463fb917a68b23937a26f899eae02c4116ec70cd7faf"
+    },
+    {
+      "file": "public/assets/icons/talkito/sparkles.png",
+      "sha256": "bc8c58f36bff9e6fc4a6111e27cb7409c9e3ae7736b1dc2991f12573c5016d1c"
+    },
+    {
+      "file": "public/assets/icons/talkito/speech-bubble.png",
+      "sha256": "83ed43c265c37f74ad2450fbd913411a2bba0f36502f930fd990a50184ee1b61"
+    },
+    {
+      "file": "public/assets/icons/talkito/streak-flame.png",
+      "sha256": "c1400f07f921c13489c536a87a90ffaf5077ec8b5adfb1e9f83640ea85121581"
+    },
+    {
+      "file": "public/assets/icons/talkito/target.png",
+      "sha256": "1a429c25295c2786cf28d31f9c71390741ccdfa851be8b8f0492b9492db439d8"
+    },
+    {
+      "file": "public/assets/icons/talkito/teacher-chameleon.png",
+      "sha256": "dbf371e663284f12a25d787743cb5ffa6f74fd63bcfa9f269ff99a80d249dc96"
+    },
+    {
+      "file": "public/assets/icons/talkito/travel-suitcase.png",
+      "sha256": "c4445d70c94eee5c13f1e502e384314fbe3f60170dd2fd2ec1187117e457412b"
+    },
+    {
+      "file": "public/assets/icons/talkito/trophy.png",
+      "sha256": "143acbfe146dfe014a010db75156868f8c7f1dab82239e844205db76acce1806"
+    },
+    {
+      "file": "public/assets/icons/talkito/user-round.png",
+      "sha256": "de86e1d4703c11ad60b006b75d55fdbdfcbe16ac2ddd5bd82ab3408b4b6ec86c"
+    },
+    {
+      "file": "public/assets/icons/talkito/users.png",
+      "sha256": "84935df06219318b407cfe7795a07e88a7fcad2a658bbd734332d89586c9df83"
+    },
+    {
+      "file": "public/icon-192.png",
+      "sha256": "a6cfa19dcc7b3eb5010ac0e79eadb4208bbb7453a6e244a2bf81e4d91e6da5f0"
+    },
+    {
+      "file": "public/icon-512.png",
+      "sha256": "508996798c484bb148698a1bd725f38564bc1db798d910e33565053821250486"
+    },
+    {
+      "file": "public/icon-maskable-192.png",
+      "sha256": "7cf618e1b384c40133eade5e08171245678104563cd5f8f1c41d7fd6814c2684"
+    },
+    {
+      "file": "public/icon-maskable-512.png",
+      "sha256": "35cab90902d2753a0a4e68575f0db937fd265af2fe91a6fd5e380c535e98aa34"
+    },
+    {
+      "file": "public/icon.svg",
+      "sha256": "c90f0baebb1d618a04a5c160ace78fac4518ce4a0c72386618974ec5a317fd84"
+    },
+    {
+      "file": "public/loading/enter-brand.mp4",
+      "sha256": "cd01fc8a7c963153dfc94c94d3e34e789de77de5fccaadede4605a77417877c3"
+    },
+    {
+      "file": "public/loading/enter-calendario.mp4",
+      "sha256": "3a7b9900fc691354ee74410b6e28a208b15fba24a630353dab5847aee38b15c2"
+    },
+    {
+      "file": "public/loading/enter-chat.mp4",
+      "sha256": "e7fc216a24ba6bb112b507c29eae1266b56c0e51609807c38c5ba58804c5889e"
+    },
+    {
+      "file": "public/loading/enter-neutral.mp4",
+      "sha256": "1229085fc9cd9d254e9b2e3f37d5a37da312a4688f73fd9bfb54863e96257e2c"
+    },
+    {
+      "file": "public/loading/enter-palavras.mp4",
+      "sha256": "e82a5e75e9cb820ae4262b71c1681e6b284a213c163da8e7964c1388f4d656bb"
+    },
+    {
+      "file": "public/loading/enter-progresso.mp4",
+      "sha256": "7bf87414aa8d18afd6dc6239b433b8b888400fe50208f3a4505a0548430b7684"
+    },
+    {
+      "file": "public/loading/mascot.png",
+      "sha256": "dff69beb1938604b5a6fd85fe0ac372a366fd00952e5a2a6d5130c09d2d5bab7"
+    },
+    {
+      "file": "public/loading/save-chat.mp4",
+      "sha256": "0021ffd25a77cd1540b3f12dd72e7b925c4fd8e0dbeb87ebe89608c31f3500c6"
+    },
+    {
+      "file": "public/loading/save-neutral.mp4",
+      "sha256": "9d13e1f70f887095ab289dc702bcb4f287a94515fae6da92854e8cd8ee0c74fb"
+    },
+    {
+      "file": "public/loading/save-palavras.mp4",
+      "sha256": "804e297670224d5f58108d1d637a7dddb0d9a7a205a8b8d15bbeacde294f5089"
+    },
+    {
+      "file": "public/loading/think-chat.mp4",
+      "sha256": "9a086160fddc70a17a59d1971f7215f2e5acb16baa526deb3d76807b1940535e"
+    },
+    {
+      "file": "public/loading/think-palavras.mp4",
+      "sha256": "f822ffad765840daa06ca6466a73e8aeca6c8ab50b1223df25a4e2f6cb5bb638"
+    },
+    {
+      "file": "public/logo-talkito.png",
+      "sha256": "a26dcc67c0e36a2d35ca898c7268887aa89aac2da5ac199a236370deaa5878e4"
+    },
+    {
+      "file": "public/mascot.png",
+      "sha256": "a968d55591c0e2dc75e3920a452ca3cc3a0e7680f5f612131fcb213ca9be7558"
+    },
+    {
+      "file": "public/sw.js",
+      "sha256": "e4fd00a82cffda6799dc56f71d977c7bde9f5d895b4aad3e3511bcc4f3d1571d"
+    },
+    {
+      "file": "tsconfig.json",
+      "sha256": "56e4bea48eb7fe2353f8ecbb07f76f8467a6f3bcce11b9e23681e9d4499cca8d"
+    },
+    {
+      "file": "vercel.json",
+      "sha256": "09ccb233849ac5b1ab2ea69fe8021fcfa6135742e6e9bd608f3727d32efbc40b"
+    },
+    {
+      "file": "lib/client/new-words-response-clock.ts",
+      "sha256": "e19b7901e9d0c141da3bed235308b85b37ebf6af30e60dc6afd8fb971ee74fbb"
+    },
+    {
+      "file": "lib/client/use-new-words-response-time.ts",
+      "sha256": "63e283706fb8ac4cdb24eb8047f0afdc2c2b442ff6fdf4aaec72d83f0866d43b"
+    },
+    {
+      "file": "packages/contracts/src/practice-clock.ts",
+      "sha256": "d660b787c964c76007dc66909f0afdeda8b44ca12c1e1ed8cc57a27e60c4b9fc"
+    },
+    {
+      "file": "lib/learning/vocabulary-telemetry.ts",
+      "sha256": "d2d8eb323300121d381bf8c705fc52b8e2c42d2e0026b8e6f7801f4119c2dd01"
+    },
+    {
+      "file": "lib/learning/surface-vocabulary.ts",
+      "sha256": "17ee403124026f02c7183543f376fc6b40d8d40f68a0ee4491547ae655a2df5c"
+    },
+    {
+      "file": "lib/learning/flashcard-sense-aliases.ts",
+      "sha256": "aa5daf5d5f78f14bd649752aea20e34bb2dad749678ede405a46c9f58a5e6995"
+    },
+    {
+      "file": "lib/learning/surface-vocabulary-cache.ts",
+      "sha256": "bd9be292298bb54b5075897976cec5267c299b9bb5d66a393df52e2d074ec050"
+    },
+    {
+      "file": "lib/learning/sense-usage-dates.ts",
+      "sha256": "4b70fa086dc37bcf38318a67bd29fd45344a138502959f2e402fb2fa25d4b31b"
+    },
+    {
+      "file": "lib/learning/conversation-vocabulary-policy.ts",
+      "sha256": "6e57184e8310fac544a97db5eec48330990eeec35f011a6c4cc3acd8f0c40822"
+    },
+    {
+      "file": "lib/learning/word-usage-metrics.ts",
+      "sha256": "dbb877f6ce24e8427af3b5fcce1dc1579c490f406fd67d30aa39cd4871b96117"
+    },
+    {
+      "file": "packages/contracts/src/chat-vocabulary-plan.ts",
+      "sha256": "6300c54b4669d39c7bcb9914e8b09f65fbee8643dcf7a8562414d5858c718cdb"
+    },
+    {
+      "file": "packages/contracts/src/vocabulary-curriculum.ts",
+      "sha256": "5ef6ff277c15727d32097ef6cb8da8d3404c6607b6ce85641c493d8b4c2763c8"
+    },
+    {
+      "file": "lib/learning/new-word-metrics.ts",
+      "sha256": "8f92af7825ce1a92d68a82c96452eb137cb8b2fb4d25f384f2da180fa13f5c83"
+    },
+    {
+      "file": "lib/learning/vocabulary-wire.ts",
+      "sha256": "a822becc5918780c37485010fe9c2b74f3efc48caf992cdd4b911225f9304d6b"
+    },
+    {
+      "file": "lib/learning/known-vocabulary-credit.ts",
+      "sha256": "1e9742bfa612282ad274335266b5cd9dbe3adbf316ffaab11d8e56587d2ba8e6"
+    }
+  ],
+  "fileCount": 396
+}

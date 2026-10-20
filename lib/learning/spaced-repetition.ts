@@ -1,8 +1,9 @@
 import type { RecallRating } from "./flashcard-contracts";
+import { FLASHCARD_LEARNING_STEPS_DAYS, FLASHCARD_SRS_LIMITS } from "@talkito/contracts";
 
 export const REVIEW_VERSION = "srs-v2";
-export const LEARNING_STEPS_DAYS = [1, 3] as const;
-export const LEECH_LAPSE_THRESHOLD = 4;
+export const LEARNING_STEPS_DAYS = FLASHCARD_LEARNING_STEPS_DAYS;
+export const LEECH_LAPSE_THRESHOLD = FLASHCARD_SRS_LIMITS.leechLapseThreshold;
 
 export type ReviewState = "new" | "learning" | "review" | "difficult" | "suspended";
 export type ReviewCardType = "target_to_native" | "native_to_target" | "cloze" | "listening";
@@ -55,15 +56,10 @@ type ScheduleState = {
 };
 
 const DAY_MS = 86_400_000;
-const MIN_EASE = 1.3;
-const MAX_EASE = 2.8;
-const MAX_INTERVAL_DAYS = 365;
-const responseTargetMs: Record<ReviewCardType, number> = {
-  target_to_native: 3_000,
-  native_to_target: 4_000,
-  cloze: 6_000,
-  listening: 7_000
-};
+const MIN_EASE = FLASHCARD_SRS_LIMITS.minimumEase;
+const MAX_EASE = FLASHCARD_SRS_LIMITS.maximumEase;
+const MAX_INTERVAL_DAYS = FLASHCARD_SRS_LIMITS.maximumIntervalDays;
+const responseTargetMs: Record<ReviewCardType, number> = FLASHCARD_SRS_LIMITS.responseTargetMs;
 
 // Applies each attempt in order (fold). In-session recovery is credited, matching
 // the incremental persistence model where each attempt is applied as it happens.

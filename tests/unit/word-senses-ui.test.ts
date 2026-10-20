@@ -16,7 +16,7 @@ describe("word senses UI contracts", () => {
   it("lists every sense with state pill, streak/lapses and example in a server component", () => {
     const section = read("components/WordSensesSection.tsx");
     expect(section).not.toContain('"use client"');
-    expect(section).toContain("Significados");
+    expect(section).toContain("wu.words.senses");
     expect(section).toContain("senses.map");
     expect(section).toContain("<Pill");
     expect(section).toContain("sense.needsReview");
@@ -31,7 +31,7 @@ describe("word senses UI contracts", () => {
   it("keeps an accessible add-sense form as a client component posting to the senses route", () => {
     const form = read("components/AddSenseForm.tsx");
     expect(form).toContain('"use client"');
-    expect(form).toContain("Adicionar significado");
+    expect(form).toContain("wu.senses.add");
     expect(form).toContain("htmlFor=");
     expect(form).toContain("id=");
     expect(form).toContain("/api/words/");
@@ -54,6 +54,6 @@ describe("word senses UI contracts", () => {
     expect(trainer).toContain("card.targetSenseId");
     expect(trainer).toContain("card.senseOrder");
     expect(trainer).toContain("card.senseCount");
-    expect(trainer).toMatch(/significado \{card\.senseOrder\} de \{card\.senseCount\}/);
+    expect(trainer).toContain("t('wu.review.senseOrder', { order: String(card.senseOrder), total: String(card.senseCount) })");
   });
 });

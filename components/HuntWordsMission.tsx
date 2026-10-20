@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiLanguage } from "./LanguageProvider";
 import { useState } from "react";
 import { Check, Info } from "lucide-react";
 import { TalkitoIcon } from "./TalkitoIcon";
@@ -11,6 +12,7 @@ type HuntWordsMissionProps = {
 };
 
 export function HuntWordsMission({ huntWords, foundWordIds }: HuntWordsMissionProps) {
+  const { t } = useUiLanguage();
   const [activeHintId, setActiveHintId] = useState<string | null>(null);
 
   if (!huntWords.length) return null;
@@ -21,7 +23,7 @@ export function HuntWordsMission({ huntWords, foundWordIds }: HuntWordsMissionPr
 
   return (
     <section
-      aria-label="Missão de vocabulário na conversa"
+      aria-label={t("hunt.mission")}
       className={`hunt-mission-bar${isComplete ? " all-found" : ""}`}
     >
       <div className="hunt-mission-header">
@@ -29,17 +31,17 @@ export function HuntWordsMission({ huntWords, foundWordIds }: HuntWordsMissionPr
           {isComplete ? (
             <>
               <TalkitoIcon name="trophy" size={18} />
-              <span>Missão Completa!</span>
+              <span>{t("hunt.complete")}</span>
             </>
           ) : (
             <>
               <TalkitoIcon name="target" size={18} />
-              <span>Missão: use estas palavras</span>
+              <span>{t("hunt.useWords")}</span>
             </>
           )}
         </div>
         <span className="row-meta">
-          {isComplete ? "XP bônus conquistado!" : `${foundCount}/${total} usadas`}
+          {isComplete ? t("hunt.bonus") : t("hunt.progress", { done: String(foundCount), total: String(total) })}
         </span>
       </div>
 
@@ -52,8 +54,8 @@ export function HuntWordsMission({ huntWords, foundWordIds }: HuntWordsMissionPr
             <button
               aria-label={
                 isFound
-                  ? `Palavra ${word.lemma} já utilizada na conversa`
-                  : `Palavra ${word.lemma}: toque para ver tradução`
+                  ? t("hunt.usedWord", { word: word.lemma })
+                  : t("hunt.wordHint", { word: word.lemma })
               }
               className={`hunt-pill${isFound ? " completed" : ""}`}
               key={word.wordId}

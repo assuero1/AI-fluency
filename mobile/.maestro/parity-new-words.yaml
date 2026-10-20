@@ -1,0 +1,18 @@
+appId: com.talkito.mobile.development
+env:
+  QA_USER_EMAIL: ${QA_USER_EMAIL}
+  QA_USER_PASSWORD: ${QA_USER_PASSWORD}
+---
+- runFlow: login.yaml
+- tapOn: "Aprender"
+- extendedWaitUntil:
+    visible: "Aprender"
+    timeout: 30000
+- assertVisible: "Quantas palavras quer aprender?"
+- assertVisible: "Começar com 5 palavras"
+- runFlow:
+    when:
+      visible: "Continuar sessão"
+    commands:
+      - assertVisible: "Abandonar"
+

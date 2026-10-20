@@ -1,0 +1,46 @@
+{
+  "animals": {
+    "old": {
+      "samples": 3,
+      "durationMedianMs": 4789,
+      "totalTokenMedian": 21585,
+      "callMedian": 16,
+      "allResolvedAsExpected": true,
+      "reportedOpenRouterCostUsd": 0.002571998
+    },
+    "new": {
+      "samples": 3,
+      "durationMedianMs": 5765,
+      "totalTokenMedian": 15175,
+      "callMedian": 10,
+      "allResolvedAsExpected": true,
+      "reportedOpenRouterCostUsd": 0.001879466
+    },
+    "tokenReductionPct": 29.7
+  },
+  "spelling": {
+    "old": {
+      "samples": 1,
+      "durationMedianMs": 2146,
+      "totalTokenMedian": 4629,
+      "callMedian": 4,
+      "allResolvedAsExpected": true,
+      "reportedOpenRouterCostUsd": 0.000185308
+    },
+    "new": {
+      "samples": 1,
+      "durationMedianMs": 2903,
+      "totalTokenMedian": 3790,
+      "callMedian": 4,
+      "allResolvedAsExpected": true,
+      "reportedOpenRouterCostUsd": 0.000168984
+    },
+    "tokenReductionPct": 18.1
+  },
+  "limitations": [
+    "Three pairs for sixteen novel spellings, one pair for accent/spelling regressions; descriptive sample, no latency guarantee.",
+    "Independent verification retained. Provider/mode unchanged. Cold application caches; provider prompt cache uncontrolled.",
+    "Total tokens include lexical completions and output moderation. OpenRouter cost omits moderation when it reports no dollar cost.",
+    "Provider-only timing excludes HTTP to Vercel, database and mobile rendering."
+  ]
+}

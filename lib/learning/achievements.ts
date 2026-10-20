@@ -1,3 +1,5 @@
+import { newSpellingCredit } from './new-word-metrics';
+import { translateUi, interfaceLocaleFor, normalizeNativeLanguage, type InterfaceLocale, type NativeLanguageCode } from "@talkito/contracts";
 // Conquistas: catálogo fixo avaliado sobre um snapshot do aluno. A avaliação
 // roda nos 3 hooks de conclusão (conversa, treino, palavras novas); desbloqueios
 // são persistidos em engagement_achievements (índice único por user+key) e
@@ -7,6 +9,7 @@ import { dateKeyInTimeZone, dayKeyFromDateColumn, resolveTimeZone } from "./tz";
 import { awardXp, XP_AMOUNTS } from "./xp";
 
 export type AchievementSnapshot = {
+  nativeLanguageCode?: NativeLanguageCode;
   conversationsCompleted: number;
   flashcardSessionsCompleted: number;
   bestFlashcardScore: number;
@@ -49,6 +52,30 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
   { key: "comeback", title: "De volta ao jogo", description: "Voltou a praticar depois de uma pausa.", check: (s) => s.conversationsCompleted >= 1 && s.daysSinceLastPractice >= 7 }
 ];
 
+const achievementMessageKeys = {
+  first_conversation: { title: "server.achievement.first_conversation.title", description: "server.achievement.first_conversation.description" },
+  conversations_10: { title: "server.achievement.conversations_10.title", description: "server.achievement.conversations_10.description" },
+  conversations_50: { title: "server.achievement.conversations_50.title", description: "server.achievement.conversations_50.description" },
+  words_25: { title: "server.achievement.words_25.title", description: "server.achievement.words_25.description" },
+  words_200: { title: "server.achievement.words_200.title", description: "server.achievement.words_200.description" },
+  consolidated_50: { title: "server.achievement.consolidated_50.title", description: "server.achievement.consolidated_50.description" },
+  streak_3: { title: "server.achievement.streak_3.title", description: "server.achievement.streak_3.description" },
+  streak_7: { title: "server.achievement.streak_7.title", description: "server.achievement.streak_7.description" },
+  streak_30: { title: "server.achievement.streak_30.title", description: "server.achievement.streak_30.description" },
+  training_score_90: { title: "server.achievement.training_score_90.title", description: "server.achievement.training_score_90.description" },
+  new_words_25: { title: "server.achievement.new_words_25.title", description: "server.achievement.new_words_25.description" },
+  senses_5: { title: "server.achievement.senses_5.title", description: "server.achievement.senses_5.description" },
+  simulation_first: { title: "server.achievement.simulation_first.title", description: "server.achievement.simulation_first.description" },
+  focus_practice: { title: "server.achievement.focus_practice.title", description: "server.achievement.focus_practice.description" },
+  comeback: { title: "server.achievement.comeback.title", description: "server.achievement.comeback.description" },
+} as const;
+export function localizedAchievements(locale: InterfaceLocale = "pt-BR"): AchievementDefinition[] {
+  return ACHIEVEMENTS.map(definition => {
+    const keys = achievementMessageKeys[definition.key as keyof typeof achievementMessageKeys];
+    return { ...definition, title: translateUi(locale, keys.title), description: translateUi(locale, keys.description) };
+  });
+}
+
 export type AchievementUnlock = { key: string; title: string; description: string };
 
 function safeJsonParse(value: string): unknown {
@@ -71,9 +98,9 @@ function parseSessionScore(focus: string | undefined) {
 async function collectAchievementSnapshot(userId: string): Promise<AchievementSnapshot> {
   const client = getTeableClient();
   const [userRecords, conversations, sessions, words, events] = await Promise.all([
-    client.listRecordsWhereAll<{ current_streak?: number; last_practice_day?: string | null; timezone?: string }>("users", [{ field: "id", value: userId }]),
+    client.listRecordsWhereAll<{ native_language_code?: NativeLanguageCode; current_streak?: number; last_practice_day?: string | null; timezone?: string }>("users", [{ field: "id", value: userId }]),
     client.listRecordsWhereAll<{ status?: string; interaction_mode?: string; ended_at?: string; started_at?: string }>("conversations", [{ field: "user_id", value: userId }]),
-    client.listRecordsWhereAll<{ status?: string; type?: string; selected_word_count?: number; focus?: string }>("practiceSessions", [{ field: "user_id", value: userId }]),
+    client.listRecordsWhereAll<{ status?: string; type?: string; selected_word_count?: number; configuration_json?: string; focus?: string }>("practiceSessions", [{ field: "user_id", value: userId }]),
     client.listRecordsWhereAll<{ review_state?: string }>("words", [{ field: "user_id", value: userId }]),
     client.listRecordsWhereAll<{ event_name?: string; payload?: { sense_created?: boolean } | string }>("appEvents", [{ field: "user_id", value: userId }])
   ]);
@@ -89,6 +116,7 @@ async function collectAchievementSnapshot(userId: string): Promise<AchievementSn
     : 0;
 
   return {
+    nativeLanguageCode: normalizeNativeLanguage(user?.fields.native_language_code),
     conversationsCompleted: completedConversations.length,
     flashcardSessionsCompleted: completedFlashcards.length,
     bestFlashcardScore: completedFlashcards.reduce((best, record) => Math.max(best, parseSessionScore(record.fields.focus)), 0),
@@ -97,7 +125,7 @@ async function collectAchievementSnapshot(userId: string): Promise<AchievementSn
     currentStreak: Number(user?.fields.current_streak ?? 0),
     newWordsLearned: sessions
       .filter((record) => record.fields.status === "completed" && record.fields.type === "new_words")
-      .reduce((sum, record) => sum + Math.max(0, Number(record.fields.selected_word_count ?? 0)), 0),
+      .reduce((sum, record) => sum + newSpellingCredit(record.fields), 0),
     sensesAdded: events.filter((record) => {
       if (record.fields.event_name !== "new_words_attempt_judged") return false;
       const payload = record.fields.payload;
@@ -111,6 +139,16 @@ async function collectAchievementSnapshot(userId: string): Promise<AchievementSn
 }
 
 export async function evaluateAchievements(
+  userId: string,
+  partial: Partial<AchievementSnapshot> = {},
+  additive: Partial<AchievementSnapshot> = {}
+): Promise<AchievementUnlock[]> {
+  const unlocked = await previewAchievements(userId, partial, additive);
+  await persistAchievementUnlocks(userId, unlocked);
+  return unlocked;
+}
+
+export async function previewAchievements(
   userId: string,
   partial: Partial<AchievementSnapshot> = {},
   additive: Partial<AchievementSnapshot> = {}
@@ -136,18 +174,24 @@ export async function evaluateAchievements(
       .map((record) => String(record.fields.achievement_key ?? ""))
   );
   const unlocked: AchievementUnlock[] = [];
-  for (const definition of ACHIEVEMENTS) {
+  for (const definition of localizedAchievements(interfaceLocaleFor(base.nativeLanguageCode ?? "pt-BR"))) {
     if (owned.has(definition.key) || !definition.check(snapshot)) continue;
     unlocked.push({ key: definition.key, title: definition.title, description: definition.description });
+  }
+  return unlocked;
+}
+
+export async function persistAchievementUnlocks(userId: string, unlocked: readonly AchievementUnlock[]) {
+  const client = getTeableClient();
+  for (const achievement of unlocked) {
     try {
-      await client.createRecord("engagementAchievements", { user_id: userId, achievement_key: definition.key });
-      await client.createEvent(userId, "achievement_unlocked", { achievement_key: definition.key });
-      await awardXp(userId, XP_AMOUNTS.achievement, `achievement:${definition.key}`);
+      await client.createRecord("engagementAchievements", { user_id: userId, achievement_key: achievement.key });
+      await client.createEvent(userId, "achievement_unlocked", { achievement_key: achievement.key });
+      await awardXp(userId, XP_AMOUNTS.achievement, `achievement:${achievement.key}`, `achievement:${achievement.key}`);
     } catch {
       // Corrida inofensiva: o índice único recusa duplicado.
     }
   }
-  return unlocked;
 }
 
 export type AchievementSummaryRow = {
@@ -165,7 +209,7 @@ export async function getAchievementsSummary(userId: string): Promise<Achievemen
     collectAchievementSnapshot(userId)
   ]);
   const ownedByKey = new Map(owned.map((record) => [String(record.fields.achievement_key ?? ""), record.fields.unlocked_at ?? new Date().toISOString()]));
-  return ACHIEVEMENTS.map((definition) => ({
+  return localizedAchievements(interfaceLocaleFor(snapshot.nativeLanguageCode ?? "pt-BR")).map((definition) => ({
     key: definition.key,
     title: definition.title,
     description: definition.description,

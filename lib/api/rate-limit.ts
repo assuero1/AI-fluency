@@ -15,6 +15,7 @@ export type ApiRateLimitRule = {
   /** Caminho da requisição (pathname), sem query string. */
   pattern: RegExp;
   limitPerMinute: number;
+  methods?: readonly string[];
 };
 
 // Síntese TTS: cada frase de uma mensagem é um POST; o preload da última
@@ -29,14 +30,16 @@ export const apiRateLimitRules: ApiRateLimitRule[] = [
   { name: "translate", pattern: /^\/api\/translate$/, limitPerMinute: 40 },
   { name: "explain-selection", pattern: /^\/api\/explain-selection$/, limitPerMinute: 40 },
   { name: "topics-suggest", pattern: /^\/api\/topics\/suggest$/, limitPerMinute: 10 },
-  { name: "new-words-create", pattern: /^\/api\/practice\/new-words$/, limitPerMinute: 6 },
+  { name: "new-words-create", pattern: /^\/api\/practice\/new-words$/, limitPerMinute: 6, methods: ["POST"] },
+  { name: "new-words-status", pattern: /^\/api\/practice\/new-words$/, limitPerMinute: 60, methods: ["GET"] },
   { name: "new-words-judge", pattern: /^\/api\/practice\/new-words\/(judge|complete|abandon)$/, limitPerMinute: 60 },
-  { name: "flashcards-create", pattern: /^\/api\/practice\/flashcards$/, limitPerMinute: 6 },
+  { name: "flashcards-create", pattern: /^\/api\/practice\/flashcards$/, limitPerMinute: 6, methods: ["POST"] },
+  { name: "flashcards-status", pattern: /^\/api\/practice\/flashcards$/, limitPerMinute: 60, methods: ["GET"] },
   { name: "settings-test", pattern: /^\/api\/settings\/test-(ai|kokoro|tts|supabase)$/, limitPerMinute: 6 }
 ];
 
-export function matchApiRateLimitRule(pathname: string): ApiRateLimitRule | null {
-  return apiRateLimitRules.find((rule) => rule.pattern.test(pathname)) ?? null;
+export function matchApiRateLimitRule(pathname: string, method = "POST"): ApiRateLimitRule | null {
+  return apiRateLimitRules.find((rule) => rule.pattern.test(pathname) && (!rule.methods || rule.methods.includes(method))) ?? null;
 }
 
 const WINDOW_MS = 60_000;

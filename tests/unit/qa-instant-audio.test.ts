@@ -76,6 +76,33 @@ describe("QA: Instant Audio Playback & DeepInfra Chatterbox Streaming", () => {
       expect(routeContent).toContain("after(() => warmCaptionedMessage(assistant.text, assistant.language_detected))");
       expect(routeContent).not.toContain("await warmCaptionedMessage");
     });
+
+    it("aquece a mensagem inteira: primeira frase solo (autoplay) e restante em paralelo", async () => {
+      const sampleAudio = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]);
+      let fetchCount = 0;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        fetchCount += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight -= 1;
+        return new Response(JSON.stringify({ audio: sampleAudio.toString("base64"), words: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }));
+
+      const { warmCaptionedMessage } = await import("../../lib/kokoro/cache");
+      const sentences = Array.from({ length: 6 }, (_, index) => `Sentence number ${index + 1} here.`);
+      await warmCaptionedMessage(sentences.join(" "), "en");
+
+      // Mensagem inteira aquecida (não só as 3 primeiras frases).
+      expect(fetchCount).toBe(6);
+      // Depois da frase inicial (crítica para o autoplay), o restante roda em paralelo.
+      expect(maxInFlight).toBeGreaterThanOrEqual(3);
+    });
   });
 
   describe("2. DeepInfra Streaming de áudio", () => {

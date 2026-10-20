@@ -1,3 +1,5 @@
+import { interfaceLocaleFor, normalizeNativeLanguage, translateUi, type NativeLanguageCode } from "@talkito/contracts";
+import { readSessionLanguageSnapshot, pedagogicalLanguageName, getLanguageRequest, getRequestLanguageContext, assertOriginalContentCompatibility } from "./language-context";
 import { createChatCompletion } from "@/lib/ai/client";
 import { clampPausedMs } from "./chat-elapsed";
 import { getTeableClient, TeableRecord } from "@/lib/supabase/client";
@@ -46,6 +48,7 @@ export type CalendarDay = {
   date: string;
   day: number;
   hasFeedback: boolean;
+  hasPractice: boolean;
   correctionScore?: number;
   fluencyScore?: number;
   flashcardMinutes: number;
@@ -65,7 +68,9 @@ const completionCache = new Map<string, { expiresAt: number; value: Awaited<Retu
 
 const conversationEndLocks = new Map<string, Promise<Awaited<ReturnType<typeof finalizeConversation>>>>();
 
-export async function endConversation(conversationId: string, options: { pausedMs?: number } = {}) {
+type ConversationEndOptions = { pausedMs?: number; beforeCompletion?: () => Promise<unknown> };
+
+export async function endConversation(conversationId: string, options: ConversationEndOptions = {}) {
   // Serializes concurrent /end calls for the same conversation: the second call
   // waits for the first, then sees the completed status below and returns the
   // persisted result instead of creating a duplicate daily feedback.
@@ -79,25 +84,37 @@ export async function endConversation(conversationId: string, options: { pausedM
   }
 }
 
-async function finalizeConversation(conversationId: string, options: { pausedMs?: number } = {}) {
+async function finalizeConversation(conversationId: string, options: ConversationEndOptions = {}) {
   const context = await getConversation(conversationId);
   if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
+  const sessionUser = await getSessionUser();
+  const timeZone = resolveTimeZone(sessionUser?.fields?.timezone);
+  const wasCompleted = context.conversation.fields.status === 'completed';
   if (!isMutableConversationStatus(context.conversation.fields.status)) {
-    if (context.conversation.fields.status === "completed") return getPersistedCompletion(context);
-    throw new LearningStateError("Esta conversa não pode ser encerrada neste estado.");
+    if (!wasCompleted) throw new LearningStateError("Esta conversa não pode ser encerrada neste estado.");
+    await options.beforeCompletion?.();
+    try {
+      const result = await getPersistedCompletion(context, timeZone);
+      if (context.conversation.fields.completion_effects_pending) await recoverConversationXp(context, sessionUser, timeZone);
+      return result;
+    } catch (error) {
+      // Historical partial completions can have a status but no feedback.
+      // Repair only this requested conversation; never reopen it for messages.
+      if (!(error instanceof LearningStateError) || error.status !== 409) throw error;
+    }
   }
   // O dia do feedback é o dia LOCAL do usuário (22h de São Paulo é o mesmo dia),
   // então todo o cálculo/persistência usa o fuso do perfil.
-  const sessionUser = await getSessionUser();
-  const timeZone = resolveTimeZone(sessionUser?.fields?.timezone);
-
   const client = getTeableClient();
-  const endedAt = new Date().toISOString();
+  const endedAt = wasCompleted ? context.conversation.fields.ended_at || context.conversation.fields.started_at : new Date().toISOString();
+  // Start independent work together, but read word totals only after durable
+  // credits and never persist completion if its prerequisite fails.
+  const credits = wasCompleted ? Promise.resolve() : Promise.resolve().then(() => options.beforeCompletion?.());
   const supportingData = Promise.all([
-    client.listRecordsWhereAll<WordFields>("words", [
+    credits.then(() => client.listRecordsWhereAll<WordFields>("words", [
       { field: "user_id", value: context.conversation.fields.user_id },
       { field: "language_profile_id", value: context.conversation.fields.language_profile_id }
-    ]),
+    ])),
     client.listRecords<DailyFeedbackFields>("dailyFeedbacks", 180),
     client.listRecords<ConversationFields>("conversations", 300)
   ]);
@@ -108,7 +125,8 @@ async function finalizeConversation(conversationId: string, options: { pausedMs?
     context.topicTitle,
     context.messages,
     context.corrections,
-    []
+    [],
+    readSessionLanguageSnapshot(context.conversation.fields, context.profile?.fields.language_code ?? "en").nativeLanguageCode
   );
   const [[words, feedbacks, conversations], summary] = await Promise.all([
     supportingData,
@@ -117,27 +135,28 @@ async function finalizeConversation(conversationId: string, options: { pausedMs?
 
   const conversationWords: TeableRecord<WordFields>[] = [];
   const pausedMs = clampPausedMs(options.pausedMs ?? 0, context.conversation.fields.started_at);
-  const durationSeconds = Math.max(
+  const durationSeconds = wasCompleted ? Math.max(0, Number(context.conversation.fields.duration_seconds ?? 0)) : Math.max(
     0,
     Math.round((new Date(endedAt).getTime() - new Date(context.conversation.fields.started_at).getTime() - pausedMs) / 1000)
   );
 
-  const [dailyFeedback, completedConversation] = await Promise.all([
-    saveDailyFeedback(
+  // Feedback is idempotent by conversation ID; publish completed only after it
+  // exists, so neither half of a failed write can strand the next retry.
+  const dailyFeedback = await saveDailyFeedback(
       context.conversation,
       context.corrections,
       conversationWords,
       summary,
       endedAt,
       { feedbacks, conversations, timeZone }
-    ),
-    client.updateRecord<ConversationFields>("conversations", context.conversation.id, {
+    );
+  const completedConversation = await client.updateRecord<ConversationFields>("conversations", context.conversation.id, {
       status: "completed",
       ended_at: endedAt,
       duration_seconds: durationSeconds,
-      summary: summary.recommended_focus ?? summary.strengths ?? "Conversa concluída."
-    })
-  ]);
+      summary: summary.recommended_focus ?? summary.strengths ?? "Conversa concluída.",
+      ...(!wasCompleted ? { completion_effects_pending: true } : {})
+    });
 
   await client.createEvent(context.conversation.fields.user_id, "conversation_completed", {
     conversation_id: context.conversation.id,
@@ -150,19 +169,7 @@ async function finalizeConversation(conversationId: string, options: { pausedMs?
   // Conquistas: best-effort; nunca derrubam a conclusão da conversa.
   const achievementsUnlocked = await evaluateAchievements(context.conversation.fields.user_id).catch(() => []);
 
-  // XP: best-effort — sessão já está salva; premiação não pode derrubá-la.
-  try {
-    if (context.profile) {
-      const questInputs = await collectQuestInputs(
-        context.conversation.fields.user_id,
-        context.profile.id,
-        timeZone,
-        getDailyNewCardsQuota(sessionUser)
-      );
-      await awardQuestXpIfNew(context.conversation.fields.user_id, questInputs.dayStamp, buildDailyQuests(questInputs));
-      await awardXp(context.conversation.fields.user_id, XP_AMOUNTS.conversation, "conversation");
-    }
-  } catch { /* XP é best-effort */ }
+  if (!wasCompleted || context.conversation.fields.completion_effects_pending) await recoverConversationXp(context, sessionUser, timeZone);
 
   const completionSummary = buildCompletionSummary(context, completedConversation, dailyFeedback, [], words);
   if (completionCache.size >= MAX_COMPLETION_CACHE_ENTRIES) {
@@ -179,6 +186,27 @@ async function finalizeConversation(conversationId: string, options: { pausedMs?
     achievementsUnlocked,
     redirectTo: `/resumo?conversationId=${encodeURIComponent(context.conversation.id)}`
   };
+}
+
+async function recoverConversationXp(
+  context: NonNullable<Awaited<ReturnType<typeof getConversation>>>,
+  sessionUser: Awaited<ReturnType<typeof getSessionUser>>,
+  timeZone: string
+) {
+  // A failed award leaves completion_effects_pending in the database. The next
+  // completion retry uses a transactionally idempotent conversation award.
+  try {
+    if (context.profile) {
+      const questInputs = await collectQuestInputs(
+        context.conversation.fields.user_id,
+        context.profile.id,
+        timeZone,
+        getDailyNewCardsQuota(sessionUser)
+      );
+      await awardQuestXpIfNew(context.conversation.fields.user_id, questInputs.dayStamp, buildDailyQuests(questInputs));
+      await awardXp(context.conversation.fields.user_id, XP_AMOUNTS.conversation, "conversation", `conversation:${context.conversation.id}`);
+    }
+  } catch { /* durable pending flag allows retry without losing the summary */ }
 }
 
 async function getPersistedCompletion(
@@ -202,6 +230,14 @@ async function getPersistedCompletion(
       feedbackDayKey(feedback.fields, timeZone) === date
   );
   if (!dailyFeedback) throw new LearningStateError("O feedback desta conversa ainda não está disponível.", 409);
+  if (dailyFeedback.fields.content_language_snapshots) {
+    let hasContribution = false;
+    try {
+      const snapshots = JSON.parse(dailyFeedback.fields.content_language_snapshots) as Record<string, unknown>;
+      hasContribution = Boolean(snapshots && Object.prototype.hasOwnProperty.call(snapshots, context.conversation.id));
+    } catch { /* a corrupt archive must not masquerade as this conversation's feedback */ }
+    if (!hasContribution) throw new LearningStateError("O feedback desta conversa ainda não está disponível.", 409);
+  }
   const wordIds = new Set(
     usageSummaries
       .filter((summary) => summary.fields.conversation_id === context.conversation.id)
@@ -362,17 +398,50 @@ export async function getCalendarData(monthInput?: string) {
         client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters)
       ])
     : [[], [], []];
-  const { year, month, key } = normalizeCalendarMonth(monthInput);
-  const scoped = dailyFeedbacks;
-  const validFeedbacks = scoped.filter((feedback) => feedbackDayKey(feedback.fields, timeZone));
-  const sorted = sortFeedbacks(validFeedbacks);
-  const feedbackByDate = new Map<string, TeableRecord<DailyFeedbackFields>>();
-  const flashcardsByDate = new Map<string, { minutes: number; words: number; correct: number }>();
-  for (const session of practiceSessions.filter((item) => item.fields.type === "flashcards" && item.fields.status === "completed")) {
+  const request = await getLanguageRequest();
+  for (const feedback of dailyFeedbacks) assertOriginalContentCompatibility(request, feedback.fields.native_language_code);
+  const snapshot = buildCalendarMonthSnapshot({ month: monthInput, timeZone, now: new Date(), dailyFeedbacks, conversations, practiceSessions });
+  const { year, month } = normalizeCalendarMonth(snapshot.month);
+  const streakState = await syncStreakForUser(user.id, { timeZone });
+
+  return {
+    ...snapshot,
+    streak: streakState.streak,
+    monthLabel: new Intl.DateTimeFormat(interfaceLocaleFor(normalizeNativeLanguage(user.fields.native_language_code)), { month: "long", year: "numeric", timeZone: "UTC" }).format(
+      new Date(Date.UTC(year, month - 1, 1))
+    )
+  };
+}
+
+export function buildCalendarMonthSnapshot(input: {
+  month?: string;
+  timeZone: string;
+  now: Date;
+  dailyFeedbacks: Array<TeableRecord<Pick<DailyFeedbackFields, 'date' | 'created_at' | 'correction_score' | 'fluency_score' | 'suggested_topics'>>>;
+  conversations: Array<TeableRecord<Pick<ConversationFields, 'status' | 'started_at' | 'ended_at' | 'duration_seconds'>>>;
+  practiceSessions: Array<TeableRecord<{
+    type: string; status?: string; started_at?: string; ended_at?: string; duration_seconds?: number;
+    selected_word_count?: number; correct_count?: number;
+  }>>;
+}) {
+  const timeZone = resolveTimeZone(input.timeZone);
+  const { year, month, key } = normalizeCalendarMonth(input.month, input.now, timeZone);
+  const validFeedbacks = input.dailyFeedbacks.filter((feedback) => feedbackDayKey(feedback.fields, timeZone));
+  const sorted = [...validFeedbacks].sort((a, b) => dateNumber(b.fields.date || b.fields.created_at) - dateNumber(a.fields.date || a.fields.created_at));
+  const feedbackByDate = new Map<string, typeof validFeedbacks[number]>();
+  const flashcardsByDate = new Map<string, { seconds: number; words: number; correct: number }>();
+  const practiceSecondsByDate = new Map<string, number>();
+  // Conversation sessions mirror conversations and must not be counted twice.
+  const completedPractice = input.practiceSessions.filter((item) =>
+    ["flashcards", "new_words"].includes(item.fields.type) && item.fields.status === "completed");
+  for (const session of completedPractice) {
     const date = safeDateKey(session.fields.ended_at || session.fields.started_at, timeZone);
     if (!date || !date.startsWith(key)) continue;
-    const current = flashcardsByDate.get(date) ?? { minutes: 0, words: 0, correct: 0 };
-    current.minutes += Math.max(0, Math.round(Number(session.fields.duration_seconds ?? 0) / 60));
+    const seconds = Math.max(0, Number(session.fields.duration_seconds ?? 0));
+    practiceSecondsByDate.set(date, (practiceSecondsByDate.get(date) ?? 0) + seconds);
+    if (session.fields.type !== "flashcards") continue;
+    const current = flashcardsByDate.get(date) ?? { seconds: 0, words: 0, correct: 0 };
+    current.seconds += seconds;
     current.words += Number(session.fields.selected_word_count ?? 0);
     current.correct += Number(session.fields.correct_count ?? 0);
     flashcardsByDate.set(date, current);
@@ -382,7 +451,7 @@ export async function getCalendarData(monthInput?: string) {
     if (date && date.startsWith(key) && !feedbackByDate.has(date)) feedbackByDate.set(date, feedback);
   }
   const conversationSecondsByDate = new Map<string, number>();
-  for (const conversation of conversations.filter((item) => item.fields.status === "completed")) {
+  for (const conversation of input.conversations.filter((item) => item.fields.status === "completed")) {
     const date = safeDateKey(conversation.fields.ended_at || conversation.fields.started_at, timeZone);
     if (!date) continue;
     conversationSecondsByDate.set(date, (conversationSecondsByDate.get(date) ?? 0) + Math.max(0, Number(conversation.fields.duration_seconds ?? 0)));
@@ -393,40 +462,39 @@ export async function getCalendarData(monthInput?: string) {
     const day = index + 1;
     const date = `${key}-${String(day).padStart(2, "0")}`;
     const feedback = feedbackByDate.get(date);
-    const flashcards = flashcardsByDate.get(date) ?? { minutes: 0, words: 0, correct: 0 };
-    const conversationMinutes = Math.round(Number(conversationSecondsByDate.get(date) ?? 0) / 60);
+    const flashcards = flashcardsByDate.get(date) ?? { seconds: 0, words: 0, correct: 0 };
+    const practiceSeconds = Number(conversationSecondsByDate.get(date) ?? 0) + Number(practiceSecondsByDate.get(date) ?? 0);
     return {
       date,
       day,
       hasFeedback: Boolean(feedback),
+      hasPractice: conversationSecondsByDate.has(date) || practiceSecondsByDate.has(date),
       correctionScore: feedback?.fields.correction_score,
       fluencyScore: feedback?.fields.fluency_score,
-      flashcardMinutes: flashcards.minutes,
+      flashcardMinutes: Math.round(flashcards.seconds / 60),
       flashcardWords: flashcards.words,
       flashcardCorrect: flashcards.correct,
-      intensity: heatIntensity(conversationMinutes + flashcards.minutes)
+      intensity: heatIntensity(practiceSeconds / 60)
     };
   });
   const latestFeedback = sorted[0] ?? null;
-  const monthConversations = conversations.filter((conversation) =>
+  const monthConversations = input.conversations.filter((conversation) =>
     conversation.fields.status === "completed" &&
     safeDateKey(conversation.fields.ended_at || conversation.fields.started_at, timeZone)?.startsWith(key)
   );
-  const totalPracticeSeconds = monthConversations.reduce((sum, item) => sum + Number(item.fields.duration_seconds ?? 0), 0) + [...flashcardsByDate.values()].reduce((sum, item) => sum + item.minutes * 60, 0);
-  const sevenDaysAgo = Date.now() - 7 * 86400000;
-  const weekPracticeSeconds = conversations
-    .filter((conversation) => conversation.fields.status === "completed" &&
-      new Date(conversation.fields.ended_at || conversation.fields.started_at).getTime() >= sevenDaysAgo)
-    .reduce((sum, item) => sum + Number(item.fields.duration_seconds ?? 0), 0);
-
-  const streakState = await syncStreakForUser(user.id, { timeZone });
+  const totalPracticeSeconds = monthConversations.reduce((sum, item) => sum + Math.max(0, Number(item.fields.duration_seconds ?? 0)), 0) + [...practiceSecondsByDate.values()].reduce((sum, seconds) => sum + seconds, 0);
+  const sevenDaysAgo = input.now.getTime() - 7 * 86400000;
+  const weekPracticeSeconds = [...input.conversations.filter((item) => item.fields.status === "completed"), ...completedPractice]
+    .filter((item) => {
+      const timestamp = new Date(item.fields.ended_at || item.fields.started_at || '').getTime();
+      return timestamp >= sevenDaysAgo && timestamp <= input.now.getTime();
+    })
+    .reduce((sum, item) => sum + Math.max(0, Number(item.fields.duration_seconds ?? 0)), 0);
 
   return {
     month: key,
-    streak: streakState.streak,
-    monthLabel: new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).format(
-      new Date(Date.UTC(year, month - 1, 1))
-    ),
+    today: dateKeyInTimeZone(input.now, timeZone),
+    timeZone,
     previousMonth: shiftMonth(key, -1),
     nextMonth: shiftMonth(key, 1),
     firstWeekday,
@@ -438,6 +506,38 @@ export async function getCalendarData(monthInput?: string) {
     latestFeedback,
     suggestedTopics: parseSuggestedTopics(latestFeedback?.fields.suggested_topics)
   };
+}
+
+export type FeedbackLanguageHistory = {
+  conversationId: string;
+  nativeLanguageCode: NativeLanguageCode;
+  strengths: string;
+  weaknesses: string;
+  recommendedFocus: string;
+  recurringErrors: string[];
+  suggestedTopics: CalendarSuggestion[];
+};
+
+/** Original feedback text remains in its immutable language; malformed archives are ignored. */
+export function parseFeedbackLanguageHistory(raw?: string): FeedbackLanguageHistory[] {
+  if (!raw) return [];
+  try {
+    const archive: unknown = JSON.parse(raw);
+    if (!archive || typeof archive !== "object" || Array.isArray(archive)) return [];
+    return Object.entries(archive).flatMap(([conversationId, value]) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+      const item = value as Record<string, unknown>;
+      if (!["pt-BR", "es", "en"].includes(String(item.nativeLanguageCode))) return [];
+      const text = (key: string) => typeof item[key] === "string" ? item[key] as string : "";
+      return [{ conversationId, nativeLanguageCode: item.nativeLanguageCode as NativeLanguageCode,
+        strengths: text("strengths"), weaknesses: text("weaknesses"), recommendedFocus: text("recommended_focus"),
+        recurringErrors: Array.isArray(item.recurring_errors) ? item.recurring_errors.filter((entry): entry is string => typeof entry === "string") : [],
+        suggestedTopics: Array.isArray(item.suggested_topics) ? item.suggested_topics.flatMap((entry) => {
+          if (!entry || typeof entry !== "object" || typeof entry.title !== "string" || typeof entry.reason !== "string") return [];
+          return [{ title: entry.title, reason: entry.reason }];
+        }) : [] }];
+    });
+  } catch { return []; }
 }
 
 export async function getDailyFeedback(date: string) {
@@ -453,17 +553,21 @@ export async function getDailyFeedback(date: string) {
         { field: "language_profile_id", value: profile.id }
       ]
     : null;
-  const [dailyFeedbacks, conversations] = scopeFilters
+  const [dailyFeedbacks, conversations, practiceSessions] = scopeFilters
     ? await Promise.all([
         client.listRecordsWhereAll<DailyFeedbackFields>("dailyFeedbacks", scopeFilters),
-        client.listRecordsWhereAll<ConversationFields>("conversations", scopeFilters)
+        client.listRecordsWhereAll<ConversationFields>("conversations", scopeFilters),
+        client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters)
       ])
-    : [[], []];
+    : [[], [], []];
   const feedback = sortFeedbacks(
     dailyFeedbacks.filter(
       (item) => feedbackDayKey(item.fields, timeZone) === date
     )
   )[0] ?? null;
+  const request = await getLanguageRequest();
+  if (feedback) assertOriginalContentCompatibility(request, feedback.fields.native_language_code);
+  for (const conversation of conversations) if (conversation.fields.status === 'completed' && safeDateKey(conversation.fields.ended_at || conversation.fields.started_at, timeZone) === date) assertOriginalContentCompatibility(request, conversation.fields.native_language_code);
   const completedConversations = conversations
     .filter((conversation) => {
       const day = safeDateKey(conversation.fields.ended_at || conversation.fields.started_at, timeZone);
@@ -472,8 +576,9 @@ export async function getDailyFeedback(date: string) {
     .sort((a, b) => new Date(b.fields.ended_at || b.fields.started_at).getTime() - new Date(a.fields.ended_at || a.fields.started_at).getTime())
     .map((conversation) => ({
       id: conversation.id,
-      title: conversation.fields.Name || "Conversa livre",
-      summary: conversation.fields.summary || "Conversa finalizada.",
+      nativeLanguageCode: readSessionLanguageSnapshot(conversation.fields, profile?.fields.language_code ?? "en").nativeLanguageCode,
+      title: conversation.fields.Name || translateUi(interfaceLocaleFor(normalizeNativeLanguage(user.fields.native_language_code)), "server.home.freeConversation"),
+      summary: conversation.fields.summary || translateUi(interfaceLocaleFor(readSessionLanguageSnapshot(conversation.fields, profile?.fields.language_code ?? "en").nativeLanguageCode), "server.calendar.finished"),
       durationSeconds: Number(conversation.fields.duration_seconds ?? 0)
     }));
 
@@ -481,24 +586,35 @@ export async function getDailyFeedback(date: string) {
     date,
     feedback,
     completedConversations,
+    completedPracticeSessions: practiceSessions
+      .filter((session) => session.fields.status === 'completed' &&
+        ['flashcards', 'new_words'].includes(session.fields.type) &&
+        safeDateKey(session.fields.ended_at || session.fields.started_at, timeZone) === date)
+      .sort((a, b) => dateNumber(b.fields.ended_at || b.fields.started_at) - dateNumber(a.fields.ended_at || a.fields.started_at))
+      .map((session) => ({ id: session.id, type: session.fields.type as 'flashcards' | 'new_words', durationSeconds: Math.max(0, Number(session.fields.duration_seconds ?? 0)) })),
+    feedbackLanguageHistory: parseFeedbackLanguageHistory(feedback?.fields.content_language_snapshots),
     recurringErrors: parseRecurringErrors(feedback?.fields.recurring_errors),
     suggestedTopics: parseSuggestedTopics(feedback?.fields.suggested_topics)
   };
 }
 
 export async function startCalendarPractice(date: string) {
+  const user = await getSessionUser();
+  const profile = await getActiveLanguageProfile(user);
+  const context = await getRequestLanguageContext(user.fields, profile?.fields ?? { language_code: "en" });
+  const locale = interfaceLocaleFor(context.nativeLanguageCode);
   const detail = await getDailyFeedback(date);
-  if (!detail?.feedback) throw new Error("Não existe feedback salvo para este dia.");
+  if (!detail?.feedback) throw new Error(translateUi(locale, "server.calendar.missing"));
 
   const feedback = detail.feedback;
-  const focus = feedback.fields.recommended_focus || feedback.fields.weaknesses || "retomar seu foco de aprendizado";
+  const focus = feedback.fields.recommended_focus || feedback.fields.weaknesses || translateUi(locale, "server.calendar.focus");
   const errors = detail.recurringErrors.join(", ");
-  const title = `Retomar: ${shortText(focus, 54)}`;
+  const title = translateUi(locale, "server.calendar.title", { focus: shortText(focus, 54) });
   const reason = [
-    `Esta prática retoma o feedback de ${formatDateLabel(date)}.`,
-    `Foco principal: ${focus}.`,
-    errors ? `Erros para observar: ${errors}.` : "Peça exemplos naturais e uma nova tentativa quando necessário.",
-    "Conduza uma conversa curta, prática e conectada a esse histórico."
+    translateUi(locale, "server.calendar.resume", { date: formatDateLabel(date, locale) }),
+    translateUi(locale, "server.calendar.mainFocus", { focus }),
+    errors ? translateUi(locale, "server.calendar.errors", { errors }) : translateUi(locale, "server.calendar.examples"),
+    translateUi(locale, "server.calendar.instruction")
   ].join(" ");
   const created = await createTopic({
     title,
@@ -531,7 +647,8 @@ async function generateConversationSummary(
   topicTitle: string,
   messages: TeableRecord<MessageFields>[],
   corrections: TeableRecord<CorrectionFields>[],
-  words: TeableRecord<WordFields>[]
+  words: TeableRecord<WordFields>[],
+  nativeLanguageCode: NativeLanguageCode = "pt-BR"
 ): Promise<Required<ConversationSummary>> {
   const transcript = messages
     .slice(-12)
@@ -548,7 +665,7 @@ async function generateConversationSummary(
         {
           role: "system",
           content:
-            "Você gera resumo pedagógico de uma conversa de aprendizado de línguas. Responda somente JSON válido."
+            `Você gera resumo pedagógico de uma conversa de aprendizado de línguas. Todos os textos, títulos e recomendações devem estar em ${pedagogicalLanguageName(nativeLanguageCode)}; exemplos e citações preservam o idioma alvo. Responda somente JSON válido.`
         },
         {
           role: "user",
@@ -564,11 +681,11 @@ async function generateConversationSummary(
           ].join("\n\n")
         }
       ],
-      { temperature: 0.3, maxTokens: 420, timeoutMs: 8_000, disableThinking: true }
+      { temperature: 0.3, maxTokens: 420, operation: "conversation.summary", timeoutMs: 8_000, disableThinking: true }
     );
-    return normalizeSummary(parseSummary(ai.content), corrections, words);
+    return normalizeSummary(parseSummary(ai.content), corrections, words, nativeLanguageCode);
   } catch {
-    return normalizeSummary({}, corrections, words);
+    return normalizeSummary({}, corrections, words, nativeLanguageCode);
   }
 }
 
@@ -600,6 +717,13 @@ async function saveDailyFeedback(
       feedbackDayKey(feedback.fields, timeZone) === date
   );
 
+  if (existing?.fields.content_language_snapshots) {
+    try {
+      const snapshots = JSON.parse(existing.fields.content_language_snapshots) as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(snapshots, conversation.id)) return existing;
+    } catch { /* legacy/corrupt archive is repaired by the ordinary aggregation */ }
+  }
+
   const previousCompletedCount = conversations.filter(
     (item) =>
       item.id !== conversation.id &&
@@ -614,7 +738,7 @@ async function saveDailyFeedback(
     language_profile_id: conversation.fields.language_profile_id,
     date,
     created_at: existing?.fields.created_at ?? endedAt
-  });
+  }, { nativeLanguageCode: readSessionLanguageSnapshot(conversation.fields, "en").nativeLanguageCode, conversationId: conversation.id });
 
   return existing
     ? client.updateRecord<DailyFeedbackFields>("dailyFeedbacks", existing.id, fields)
@@ -626,14 +750,25 @@ export function aggregateDailyFeedback(
   summary: Required<ConversationSummary>,
   newWords: number,
   previousSessions: number,
-  identity: Pick<DailyFeedbackFields, "user_id" | "language_profile_id" | "date" | "created_at"> & { Name?: string }
+  identity: Pick<DailyFeedbackFields, "user_id" | "language_profile_id" | "date" | "created_at"> & { Name?: string },
+  content?: { nativeLanguageCode: NativeLanguageCode; conversationId: string }
 ): DailyFeedbackFields & { Name?: string } {
   const previousWeight = existing ? Math.max(1, previousSessions) : 0;
   const totalWeight = previousWeight + 1;
-  const recurringErrors = uniqueStrings([...parseRecurringErrors(existing?.recurring_errors), ...summary.recurring_errors]);
-  const suggestedTopics = uniqueSuggestedTopics([...parseSuggestedTopics(existing?.suggested_topics), ...summary.suggested_topics]);
+  const sameLanguage = !content || (existing?.native_language_code ?? 'pt-BR') === content.nativeLanguageCode;
+  const recurringErrors = uniqueStrings([...parseRecurringErrors(sameLanguage ? existing?.recurring_errors : undefined), ...summary.recurring_errors]);
+  const suggestedTopics = uniqueSuggestedTopics([...parseSuggestedTopics(sameLanguage ? existing?.suggested_topics : undefined), ...summary.suggested_topics]);
+  let archive: Record<string, unknown> = {};
+  if (content) {
+    if (existing?.content_language_snapshots) {
+      try { const stored = JSON.parse(existing.content_language_snapshots); if (stored && typeof stored === 'object' && !Array.isArray(stored)) archive = stored; } catch { /* Legacy rows have no archive. */ }
+    }
+    if (existing && !Object.keys(archive).length) archive[`legacy:${existing.created_at}`] = { nativeLanguageCode: existing.native_language_code ?? 'pt-BR', strengths: existing.strengths, weaknesses: existing.weaknesses, recommended_focus: existing.recommended_focus, recurring_errors: parseRecurringErrors(existing.recurring_errors), suggested_topics: parseSuggestedTopics(existing.suggested_topics) };
+    archive[content.conversationId] = { nativeLanguageCode: content.nativeLanguageCode, ...summary };
+  }
   return {
     ...identity,
+    ...(content ? { native_language_code: content.nativeLanguageCode, content_language_snapshots: JSON.stringify(archive) } : {}),
     strengths: summary.strengths,
     weaknesses: summary.weaknesses,
     recommended_focus: summary.recommended_focus,
@@ -666,11 +801,17 @@ function parseSummary(content: string): ConversationSummary {
   }
 }
 
-function normalizeSummary(
+export function normalizeSummary(
   summary: ConversationSummary,
   corrections: TeableRecord<CorrectionFields>[],
-  words: TeableRecord<WordFields>[]
+  words: TeableRecord<WordFields>[],
+  nativeLanguageCode: NativeLanguageCode = "pt-BR"
 ): Required<ConversationSummary> {
+  const fallback = {
+    'pt-BR': { strengths: 'Você manteve a conversa ativa e respondeu com clareza.', practice: 'Continue praticando para aumentar naturalidade e precisão.', focus: 'Expandir respostas com mais detalhes.', errorFocus: (error: string) => `Praticar ${error} em frases curtas.`, tomorrow: 'Rotina de amanhã', routineReason: 'Pratica passado, presente e planos simples.', using: (word: string) => `Usando ${word}`, vocabulary: 'Revisão de vocabulário', vocabularyReason: 'Reforça palavras capturadas na conversa.' },
+    es: { strengths: 'Mantuviste la conversación activa y respondiste con claridad.', practice: 'Sigue practicando para mejorar tu naturalidad y precisión.', focus: 'Ampliar las respuestas con más detalles.', errorFocus: (error: string) => `Practicar ${error} en frases cortas.`, tomorrow: 'Rutina de mañana', routineReason: 'Practica el pasado, el presente y planes sencillos.', using: (word: string) => `Usando ${word}`, vocabulary: 'Repaso de vocabulario', vocabularyReason: 'Refuerza las palabras guardadas de la conversación.' },
+    en: { strengths: 'You kept the conversation going and answered clearly.', practice: 'Keep practicing to improve your naturalness and accuracy.', focus: 'Expand your answers with more detail.', errorFocus: (error: string) => `Practice ${error} in short sentences.`, tomorrow: 'Tomorrow’s routine', routineReason: 'Practice the past, present, and simple plans.', using: (word: string) => `Using ${word}`, vocabulary: 'Vocabulary review', vocabularyReason: 'Reinforce words saved from the conversation.' },
+  }[nativeLanguageCode];
   const recurringErrors = summary.recurring_errors?.length
     ? summary.recurring_errors
     : [...new Set(corrections.map((correction) => correction.fields.error_type))].slice(0, 3);
@@ -678,24 +819,24 @@ function normalizeSummary(
   return {
     correction_score: clampScore(summary.correction_score ?? Math.max(6, 10 - corrections.length)),
     fluency_score: clampScore(summary.fluency_score ?? (corrections.length > 2 ? 7 : 8)),
-    strengths: summary.strengths?.trim() || "Você manteve a conversa ativa e respondeu com clareza.",
+    strengths: summary.strengths?.trim() || fallback.strengths,
     weaknesses:
       summary.weaknesses?.trim() ||
-      (corrections[0]?.fields.explanation ?? "Continue praticando para aumentar naturalidade e precisão."),
+      (corrections[0]?.fields.explanation ?? fallback.practice),
     recommended_focus:
       summary.recommended_focus?.trim() ||
-      (recurringErrors[0] ? `Praticar ${recurringErrors[0]} em frases curtas.` : "Expandir respostas com mais detalhes."),
+      (recurringErrors[0] ? fallback.errorFocus(recurringErrors[0]) : fallback.focus),
     recurring_errors: recurringErrors,
     suggested_topics: summary.suggested_topics?.length
       ? summary.suggested_topics.slice(0, 3)
       : [
           {
-            title: "Rotina de amanhã",
-            reason: "Pratica passado, presente e planos simples."
+            title: fallback.tomorrow,
+            reason: fallback.routineReason
           },
           {
-            title: words[0]?.fields.display_text ? `Usando ${words[0].fields.display_text}` : "Revisão de vocabulário",
-            reason: "Reforça palavras capturadas na conversa."
+            title: words[0]?.fields.display_text ? fallback.using(words[0].fields.display_text) : fallback.vocabulary,
+            reason: fallback.vocabularyReason
           }
         ]
   };
@@ -753,13 +894,15 @@ export function parseSuggestedTopics(value: string | undefined): CalendarSuggest
   }
 }
 
-export function normalizeCalendarMonth(value: string | undefined) {
+export function normalizeCalendarMonth(value: string | undefined, now = new Date(), timeZone = DEFAULT_TIMEZONE) {
   const match = value?.match(/^(\d{4})-(\d{2})$/);
-  const now = new Date();
-  const year = match ? Number(match[1]) : now.getUTCFullYear();
-  const month = match ? Number(match[2]) : now.getUTCMonth() + 1;
-  const validMonth = month >= 1 && month <= 12 ? month : now.getUTCMonth() + 1;
-  const validYear = year >= 2000 && year <= 2100 ? year : now.getUTCFullYear();
+  const localToday = dateKeyInTimeZone(now, resolveTimeZone(timeZone));
+  const fallbackYear = Number(localToday.slice(0, 4));
+  const fallbackMonth = Number(localToday.slice(5, 7));
+  const year = match ? Number(match[1]) : fallbackYear;
+  const month = match ? Number(match[2]) : fallbackMonth;
+  const validMonth = month >= 1 && month <= 12 ? month : fallbackMonth;
+  const validYear = year >= 2000 && year <= 2100 ? year : fallbackYear;
   return { year: validYear, month: validMonth, key: `${validYear}-${String(validMonth).padStart(2, "0")}` };
 }
 
@@ -818,8 +961,8 @@ function shortText(value: string, maxLength: number) {
   return value.length <= maxLength ? value : `${value.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
-function formatDateLabel(date: string) {
-  return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "long", timeZone: "UTC" }).format(
+function formatDateLabel(date: string, locale = "pt-BR") {
+  return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "long", timeZone: "UTC" }).format(
     new Date(`${date}T12:00:00Z`)
   );
 }

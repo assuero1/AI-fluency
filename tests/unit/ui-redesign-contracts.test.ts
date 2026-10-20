@@ -54,7 +54,7 @@ describe("chunky playful redesign contracts", () => {
   it("exposes the new-words practice from the bottom nav", () => {
     const bottomNav = read("components/BottomNav.tsx");
     expect(bottomNav).toContain('href: "/palavras/novas"');
-    expect(bottomNav).toContain('label: "Novas"');
+    expect(bottomNav).toContain('label: "nav.new"');
     expect(read("app/palavras/page.tsx")).not.toContain("/palavras/novas");
   });
 
@@ -98,10 +98,11 @@ describe("chunky playful redesign contracts", () => {
   });
 
   it("provides mascot-based route loading screens", () => {
-    expect(read("app/palavras/loading.tsx")).toContain("<LoadingScene");
-    expect(read("app/progresso/loading.tsx")).toContain("<LoadingScene");
-    expect(read("app/calendario/loading.tsx")).toContain("<LoadingScene");
-    expect(read("app/loading.tsx")).toContain("<LoadingScene");
+    expect(read("app/palavras/loading.tsx")).toContain("<LocalizedLoadingScene");
+    expect(read("app/progresso/loading.tsx")).toContain("<LocalizedLoadingScene");
+    expect(read("app/calendario/loading.tsx")).toContain("<LocalizedLoadingScene");
+    expect(read("app/loading.tsx")).toContain("<LocalizedLoadingScene");
+    expect(read("components/LocalizedLoadingScene.tsx")).toContain("<LoadingScene");
   });
 
   it("animates the audio wave while playing and the mic halo while listening", () => {

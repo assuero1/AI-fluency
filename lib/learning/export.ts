@@ -1,4 +1,4 @@
-export const PERSONAL_DATA_EXPORT_SCHEMA_VERSION = 3;
+export const PERSONAL_DATA_EXPORT_SCHEMA_VERSION = 4;
 
 export function buildPersonalDataExportFileName(languageCode: string | undefined, date = new Date()) {
   const language = sanitizeFileSegment(languageCode) || "sem-idioma";

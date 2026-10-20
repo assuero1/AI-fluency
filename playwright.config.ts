@@ -18,6 +18,7 @@ export default defineConfig({
   globalTeardown: "./tests/e2e/global-teardown.ts",
   use: {
     baseURL: "http://localhost:3015",
+    locale: "pt-BR",
     storageState: ".qa-fixtures/auth-state.json",
     serviceWorkers: "block",
     trace: "retain-on-failure"

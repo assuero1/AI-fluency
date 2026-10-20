@@ -1,10 +1,10 @@
 import { AppShell } from "@/components/AppShell";
-import { LoadingScene } from "@/components/LoadingScene";
+import { LocalizedLoadingScene } from "@/components/LocalizedLoadingScene";
 
 export default function Loading() {
   return (
     <AppShell activeNav="palavras" section="palavras" noNav>
-      <LoadingScene moment="enter" palette="palavras" title="Montando seu treino" />
+      <LocalizedLoadingScene moment="enter" palette="palavras" message="wu.misc.loadingReview" />
     </AppShell>
   );
 }

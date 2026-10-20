@@ -1,3 +1,5 @@
+import { LanguageContextError } from '@/lib/learning/native-language';
+import { AiContentSafetyError } from "@/lib/ai/content-safety";
 import { NextResponse } from "next/server";
 import { AiConfigError, AiRequestError } from "@/lib/ai/client";
 import { KokoroRequestError } from "@/lib/kokoro/client";
@@ -34,6 +36,10 @@ function classifyUpstreamError(error: Error): "timeout" | "network" | null {
 }
 
 export function handleApiError(error: unknown) {
+  if (error instanceof LanguageContextError) return NextResponse.json({ ok: false, error: error.message, code: error.code }, { status: error.status });
+
+  if (error instanceof AiContentSafetyError) return jsonError(error.message, error.status);
+
   if (error instanceof AccountValidationError) {
     return jsonError(error.message, error.status);
   }

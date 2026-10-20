@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildStructuredTutorPrompt, parseLearningAnalysis } from "../../lib/learning/conversations";
-import { formatTutorContext } from "../../lib/learning/tutor-context";
+import { formatTutorContext, getTutorContext } from "../../lib/learning/tutor-context";
 
 describe("tutor personalization context", () => {
   const context = {
@@ -20,6 +20,31 @@ describe("tutor personalization context", () => {
     expect(prompt).toContain("não como entrevistador");
     expect(prompt).toContain("Perguntas são opcionais");
     expect(prompt).not.toContain("ending with one question");
+  });
+
+  it("labels saved topic inventory without implying a previous conversation", async () => {
+    const client = {
+      async listRecordsWhere() { return []; },
+      async listRecords(table: string) {
+        return table === "topics" ? [{ id: "new-topic", fields: {
+          user_id: "first-learner", language_profile_id: "first-profile", title: "A trip to the bookstore",
+        } }] : [];
+      },
+    };
+    const loaded = await getTutorContext({
+      client: client as never, userId: "first-learner",
+      profile: { id: "first-profile", fields: { language_code: "en" } } as never, history: [],
+    });
+    expect(loaded.recentTopics).toEqual(["A trip to the bookstore"]);
+    expect(loaded.recentHistory).toEqual([]);
+    expect(formatTutorContext(loaded)).toContain("Temas cadastrados ou sugeridos (não comprovam conversas anteriores)");
+    expect(formatTutorContext(loaded)).not.toContain("Temas recentes:");
+
+    const otherLearner = await getTutorContext({
+      client: client as never, userId: "another-learner",
+      profile: { id: "another-profile", fields: { language_code: "en" } } as never, history: [],
+    });
+    expect(otherLearner.recentTopics).toEqual([]);
   });
 
   it("does not add calendar context when it is disabled upstream", () => {

@@ -119,7 +119,8 @@
       "tableName": "daily_feedbacks",
       "jsonbColumns": [
         "recurring_errors",
-        "suggested_topics"
+        "suggested_topics",
+        "content_language_snapshots"
       ],
       "fkColumns": {
         "user_id": "users",
@@ -170,7 +171,8 @@
       "key": "flashcardAttempts",
       "tableName": "flashcard_attempts",
       "jsonbColumns": [
-        "review_snapshot"
+        "review_snapshot",
+        "judgment_json"
       ],
       "fkColumns": {
         "practice_session_id": "practice_sessions",
@@ -208,6 +210,18 @@
       "jsonbColumns": [],
       "fkColumns": {
         "user_id": "users"
+      },
+      "hasCreatedAt": true
+    },
+    {
+      "key": "wordSenseLocalizations",
+      "tableName": "word_sense_localizations",
+      "jsonbColumns": [],
+      "fkColumns": {
+        "sense_id": "word_senses",
+        "word_id": "words",
+        "user_id": "users",
+        "language_profile_id": "language_profiles"
       },
       "hasCreatedAt": true
     }

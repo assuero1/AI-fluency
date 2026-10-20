@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildDeck,
+  flashcardClozeCacheKey,
   getCardTypeFlags,
   isFlashcardActiveRecallEnabled,
   normalizeFlashcardCount,
@@ -13,6 +14,7 @@ import {
 } from "../../lib/learning/flashcards";
 import type { WordFields } from "../../lib/learning/conversations";
 import type { TeableRecord } from "../../lib/supabase/client";
+import { createChatCompletion } from "../../lib/ai/client";
 
 // Force the AI phrase generation to fail so mixed-type buildDeck tests stay hermetic
 // regardless of whether the environment has a working AI endpoint.
@@ -159,6 +161,27 @@ describe("card type rollout flags", () => {
 });
 
 describe("buildDeck with mixed types", () => {
+  it("uses a cached cloze phrase without an AI call and falls back immediately on a miss", async () => {
+    const target = word("casa", { display_text: "casa", translation: "house", review_state: "review" });
+    const calls = vi.mocked(createChatCompletion).mock.calls.length;
+    const cached = await buildDeck([target], "Espanhol", "B1", "cached", ["cloze"], undefined, undefined,
+      new Map([[target.id, { text: "Mi casa es grande", translation: "Minha casa é grande", supportingWordIds: [] }]]));
+    expect(cached.cards[0]).toMatchObject({ type: "cloze", prompt: "Mi ___ es grande", generationSource: "ai" });
+    const missed = await buildDeck([target], "Espanhol", "B1", "missed", ["cloze"], undefined, undefined, new Map());
+    expect(missed.cards[0].type).toBe("native_to_target");
+    expect(vi.mocked(createChatCompletion).mock.calls.length).toBe(calls);
+  });
+
+  it("invalidates cache keys when sense, translation, or level changes", () => {
+    const target = word("casa", { display_text: "casa", translation: "house" });
+    const sense = { id: "sense-a", fields: { translation: "house" } } as never;
+    const key = flashcardClozeCacheKey(target, sense, "Espanhol", "B1");
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
+    expect(flashcardClozeCacheKey(target, { id: "sense-b", fields: { translation: "house" } } as never, "Espanhol", "B1")).not.toBe(key);
+    expect(flashcardClozeCacheKey(target, { id: "sense-a", fields: { translation: "home" } } as never, "Espanhol", "B1")).not.toBe(key);
+    expect(flashcardClozeCacheKey(target, sense, "Espanhol", "A2")).not.toBe(key);
+  });
+
   it("builds production cards from the translation when requested", async () => {
     const deck = await buildDeck([
       word("casa", { display_text: "casa", translation: "house", review_state: "review" }),
@@ -199,6 +222,18 @@ describe("buildDeck with word senses", () => {
     { id: "sense-seat", fields: { word_id: "word-banco", translation: "banco (assento)", review_due_at: "2026-08-20T09:00:00.000Z" } },
     { id: "sense-bank", fields: { word_id: "word-banco", translation: "banco (instituição)", review_due_at: "2026-08-01T09:00:00.000Z" } }
   ] as never[]]]);
+
+  it('keeps other senses out of surface cards and supplies the selected contextual meaning', async () => {
+    const senses = bancoSenses();
+    Object.assign(senses.get('word-banco')![1], { fields: { ...(senses.get('word-banco')![1] as unknown as { fields: Record<string, unknown> }).fields, example_sentence: 'Deposité dinero en el banco.' } });
+    const deck = await buildDeck([banco()], 'es', 'B1', 'surface-context', ['target_to_native'], senses, undefined, new Map(), 'pt-BR', 'surface-v1');
+    expect(deck.cards[0]).toMatchObject({ targetSenseId: 'sense-bank', expectedAnswer: 'banco (instituição)', sentence: 'Deposité dinero en el banco.', acceptedAnswers: [] });
+  });
+
+  it('uses an unambiguous production prompt for a multi-sense surface word without context', async () => {
+    const deck = await buildDeck([banco()], 'es', 'B1', 'surface-no-context', ['listening'], bancoSenses(), undefined, new Map(), 'pt-BR', 'surface-v1');
+    expect(deck.cards[0]).toMatchObject({ type: 'native_to_target', prompt: 'banco (instituição)', expectedAnswer: 'banco', acceptedAnswers: [] });
+  });
 
   it("freezes the card for the most-due sense: its translation and targetSenseId", async () => {
     const deck = await buildDeck([banco()], "Espanhol", "Intermediário (B1)", "seed-senses", ["native_to_target"], bancoSenses());
@@ -293,3 +328,8 @@ function activeCard(id: string, targetWordId: string, prompt: string, expectedAn
 function attempt(cardId: string, presentationNumber: number, userAnswer: string, rating: "forgot" | "hard" | "good" | "easy", forgot = false) {
   return { cardId, presentationNumber, userAnswer, rating, forgot, usedSpeech: false, responseTimeMs: 1000 };
 }
+
+vi.mock("../../lib/learning/meaning-verification", async () => {
+  const approved = await import("../helpers/verified-meanings");
+  return { verifyVocabularyMeanings: vi.fn(approved.verifyVocabularyMeanings), assertVerifiedMeanings: vi.fn(approved.assertVerifiedMeanings) };
+});

@@ -45,6 +45,10 @@ async function gotoAllowingServiceWorkerReload(page: Page, path: string) {
 }
 
 test.beforeEach(async ({ page }) => {
+  // Simulated decks have no persisted session to receive practice time.
+  await page.route("**/api/practice/flashcards/time", async route => {
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+  });
   await page.route("**/api/voice/synthesize", async (route) => {
     await route.fulfill({
       status: 200,
@@ -99,7 +103,7 @@ test("mobile flashcard training completes a frozen deck once", async ({ page }) 
   // Legacy cards without targetSenseId show no sense indicator.
   await expect(page.getByText(/significado \d+ de \d+/)).toHaveCount(0);
   await expect(page.getByText("olá", { exact: true })).toHaveCount(0);
-  const answer = page.getByRole("textbox", { name: "Resposta esperada em português" });
+  const answer = page.getByRole("textbox", { name: "Responda em Português (Brasil)" });
   await expect(answer).toBeFocused();
   await answer.fill("olá");
   await page.keyboard.press("Enter");
@@ -113,7 +117,7 @@ test("mobile flashcard training completes a frozen deck once", async ({ page }) 
   await expect(page.getByText("buen día", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Continuar" }).click();
   await expect(page.getByText("bom dia", { exact: true })).toBeVisible();
-  await page.getByRole("textbox", { name: "Resposta esperada em Espanhol" }).fill("buen día");
+  await page.getByRole("textbox", { name: "Responda em Espanhol" }).fill("buen día");
   await page.getByRole("button", { name: "Responder" }).click();
   await page.getByRole("button", { name: /^Fácil/ }).click();
 
@@ -168,7 +172,7 @@ test("sense-targeted flashcard presents the exercised meaning and completes", as
   await expect(page.getByText("banco (instituição)", { exact: true })).toBeVisible();
   // Multi-sense cards show which meaning is being exercised.
   await expect(page.getByText("significado 2 de 3", { exact: true })).toBeVisible();
-  const answer = page.getByRole("textbox", { name: "Resposta esperada em Espanhol" });
+  const answer = page.getByRole("textbox", { name: "Responda em Espanhol" });
   await expect(answer).toBeFocused();
   await answer.fill("banco");
   await page.keyboard.press("Enter");
@@ -249,7 +253,7 @@ test("listening card plays audio prompt and shows interval hints", async ({ page
   await page.getByRole("button", { name: /Montar treino/ }).click();
   await expect(page.getByLabel("Card de escuta")).toBeVisible();
   await expect(page.getByRole("button", { name: "Ouvir áudio" })).toBeVisible();
-  await page.getByRole("textbox", { name: "Resposta esperada em português" }).fill("olá");
+  await page.getByRole("textbox", { name: "Responda em Português (Brasil)" }).fill("olá");
   await page.getByRole("button", { name: "Responder" }).click();
   await expect(page.getByText("→ 7 dias")).toBeVisible();
 });
@@ -288,10 +292,10 @@ test("flashcard speech fills an editable attempt and never submits automatically
   await page.getByRole("button", { name: "Falar resposta" }).click();
   await page.evaluate(() => {
     const recognition = (window as unknown as { __flashcardRecognition: { lang: string; onresult: ((event: unknown) => void) | null } }).__flashcardRecognition;
-    if (recognition.lang !== "es") throw new Error(`Unexpected recognition language: ${recognition.lang}`);
+    if (recognition.lang !== "es-ES") throw new Error(`Unexpected recognition language: ${recognition.lang}`);
     recognition.onresult?.({ results: [{ isFinal: true, 0: { transcript: "ola" } }] });
   });
-  const input = page.getByRole("textbox", { name: "Resposta esperada em Espanhol" });
+  const input = page.getByRole("textbox", { name: "Responda em Espanhol" });
   await expect(input).toHaveValue("ola");
   await expect(page.getByText("Resposta esperada", { exact: true })).toHaveCount(0);
   await input.fill("hola");
@@ -301,9 +305,9 @@ test("flashcard speech fills an editable attempt and never submits automatically
 
 test("listening cards keep the text hidden until the learner requests audio", async ({ page }) => {
   let audioRequests = 0;
-  await page.route("**/api/voice/synthesize", async (route) => {
+  await page.route("**/api/voice/captioned", async (route) => {
     audioRequests += 1;
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, audioUrl: "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=" }) });
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, audioUrl: "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=", words: [] }) });
   });
   await page.route("**/api/practice/flashcards", async (route) => route.fulfill({
     status: route.request().method() === "GET" ? 200 : 201,
@@ -335,7 +339,7 @@ test("active flashcard session can resume from persisted attempts", async ({ pag
   await expect(page.getByText("Treino em andamento")).toBeVisible();
   await page.getByRole("button", { name: "Continuar treino" }).click();
   await expect(page.getByText("olá", { exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Resposta esperada em Espanhol" })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Responda em Espanhol" })).toBeFocused();
 });
 
 test("mobile learner navigation keeps the standard bottom menu", async ({ page }) => {
@@ -356,7 +360,7 @@ test("home language selector opens a focused language switcher and returns safel
   await page.goto("/");
   await page.getByRole("link", { name: "Trocar idioma de estudo. Idioma atual: Inglês" }).click();
   await expect(page).toHaveURL(/\/onboarding\?mode=language$/);
-  await expect(page.getByRole("heading", { name: "Escolha o idioma" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Idioma que deseja aprender" })).toBeVisible();
   await page.getByRole("button", { name: "ES Espanhol Situações reais do dia a dia" }).click();
   await expect(page.getByRole("button", { name: "ES Espanhol Situações reais do dia a dia" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Usar Espanhol" })).toBeVisible();
@@ -430,7 +434,7 @@ test("native speech keeps typed text, announces its language, and can stop safel
   expect(await composer.evaluate((element) => element.tagName)).toBe("TEXTAREA");
   await composer.fill("Texto existente");
   await page.getByRole("button", { name: "Falar mensagem" }).click();
-  await expect(page.getByText("Ouvindo em inglês (Estados Unidos). Pressione o microfone novamente para parar.")).toBeVisible();
+  await expect(page.getByText("Ouvindo em Inglês. Pressione o microfone novamente para parar.")).toBeVisible();
   expect(await page.evaluate(() => {
     const recognition = (window as unknown as { __qaRecognition?: { continuous?: boolean } }).__qaRecognition;
     return recognition?.continuous;
@@ -446,7 +450,7 @@ test("native speech keeps typed text, announces its language, and can stop safel
   await expect(composer).toHaveValue("Texto existente hello world");
   await page.getByRole("button", { name: "Parar transcrição" }).click();
   await expect(composer).toHaveValue("Texto existente hello world.");
-  await expect(page.getByText("Reconhecimento de voz: inglês (Estados Unidos).")).toBeVisible();
+  await expect(page.getByText("Reconhecimento de voz: Inglês.")).toBeVisible();
 });
 
 test("technical chat errors keep the draft and offer a successful retry", async ({ page }) => {
@@ -910,7 +914,7 @@ test("release visual matrix has no horizontal overflow or clipped navigation", a
   test.setTimeout(180_000);
   const surfaces = [
     { name: "home", path: "/", heading: "Olá," },
-    { name: "onboarding", path: "/onboarding?mode=language", heading: "Escolha o idioma" },
+    { name: "onboarding", path: "/onboarding?mode=language", heading: "Idioma que deseja aprender" },
     { name: "chat", path: `/chat?conversationId=${fixtureConversationId()}`, heading: "Conversa" },
     { name: "summary", path: `/resumo?conversationId=${fixtureCompletedConversationId()}`, heading: "Conversa finalizada" },
     { name: "words", path: "/palavras", heading: "Suas palavras" },
@@ -988,7 +992,7 @@ test("wrong typed answer requeues the card without a difficulty choice", async (
   await page.goto("/palavras/treino");
   await page.getByRole("button", { name: "Sessão custom" }).click();
   await page.getByRole("button", { name: /Montar treino/ }).click();
-  const answer = page.getByRole("textbox", { name: "Resposta esperada em Espanhol" });
+  const answer = page.getByRole("textbox", { name: "Responda em Espanhol" });
   await answer.fill("olla");
   await page.getByRole("button", { name: "Responder" }).click();
   await expect(page.getByText("Resposta diferente da esperada")).toBeVisible();
@@ -1046,7 +1050,7 @@ test("listening card dictates the answer in Portuguese", async ({ page }) => {
     if (recognition.lang !== "pt-BR") throw new Error(`Unexpected recognition language: ${recognition.lang}`);
     recognition.onresult?.({ results: [{ isFinal: true, 0: { transcript: "olá" } }] });
   });
-  await expect(page.getByRole("textbox", { name: "Resposta esperada em português" })).toHaveValue("olá");
+  await expect(page.getByRole("textbox", { name: "Responda em Português (Brasil)" })).toHaveValue("olá");
 });
 
 test("new words practice completes unboxing, sentence translation, and shows celebration with cross-link", async ({ page }) => {
@@ -1134,23 +1138,23 @@ test("new words practice completes unboxing, sentence translation, and shows cel
   await page.getByRole("button", { name: /Começar com/ }).click();
 
   await expect(page.getByRole("heading", { name: "Novas palavras!" })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText("0/2 cartas reveladas")).toBeVisible();
+  await expect(page.getByText("0 cartas reveladas/2")).toBeVisible();
 
   const card1 = page.getByRole("button", { name: /Carta 1/ });
   await card1.click();
-  await expect(page.getByText("1/2 cartas reveladas")).toBeVisible();
+  await expect(page.getByText("1 carta revelada/2")).toBeVisible();
   await expect(page.getByRole("heading", { name: "water" })).toBeVisible();
 
   const card2 = page.getByRole("button", { name: /Carta 2/ });
   await card2.click();
-  await expect(page.getByText("2/2 cartas reveladas")).toBeVisible();
+  await expect(page.getByText("2 cartas reveladas/2")).toBeVisible();
   await expect(page.getByRole("heading", { name: "figure out" })).toBeVisible();
 
   const startPracticeBtn = page.getByRole("button", { name: "Começar a praticar!" });
   await expect(startPracticeBtn).toBeVisible();
   await startPracticeBtn.click();
 
-  await expect(page.getByText("Traduza para o português")).toBeVisible();
+  await expect(page.getByText("Traduza para Português (Brasil)")).toBeVisible();
   await expect(page.getByText("water · água")).toBeVisible();
   const input = page.getByPlaceholder("Digite sua tradução");
   await input.fill("Eu bebo água fria.");

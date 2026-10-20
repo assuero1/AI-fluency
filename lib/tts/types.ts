@@ -1,4 +1,4 @@
-export type TTSProviderType = "kokoro-vps" | "deepinfra-kokoro" | "deepinfra-chatterbox";
+export type TTSProviderType = "kokoro-vps" | "deepinfra-kokoro" | "deepinfra-chatterbox" | "openrouter";
 
 export type TTSProviderCapability = {
   supportsStreaming: boolean;
@@ -8,7 +8,7 @@ export type TTSProviderCapability = {
 
 export type TTSProviderDescriptor = {
   id: TTSProviderType;
-  vendor: "deepinfra" | "self-hosted";
+  vendor: "deepinfra" | "self-hosted" | "openrouter";
   model: string;
   capabilities: TTSProviderCapability;
   cacheVersion: string;
@@ -39,6 +39,7 @@ export type SynthesisRequestOptions = {
   format?: string;
   speed?: number;
   languageCode?: string;
+  timeoutMs?: number;
 };
 
 export type SynthesizedSpeechResult = {
@@ -48,6 +49,10 @@ export type SynthesizedSpeechResult = {
   voice: string;
   audioBuffer: Buffer;
   words?: WordTimestamp[];
+  model?: string;
+  api?: "openrouter" | "deepinfra";
+  fallbackUsed?: boolean;
+  requestId?: string | null;
 };
 
 export type CaptionedSpeechResult = {
@@ -57,6 +62,7 @@ export type CaptionedSpeechResult = {
   voice: string;
   audioBuffer: Buffer;
   words: WordTimestamp[];
+  fallbackUsed?: boolean;
 };
 
 export type TTSConnectionTestResult = {
@@ -66,6 +72,9 @@ export type TTSConnectionTestResult = {
   voice?: string;
   outputFormat?: string;
   message?: string;
+  model?: string;
+  api?: "openrouter" | "deepinfra";
+  fallbackUsed?: boolean;
 };
 
 export type TTSStatus = {

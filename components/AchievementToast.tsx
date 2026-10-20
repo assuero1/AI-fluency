@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { TalkitoIcon } from "./TalkitoIcon";
 import { playSound } from "@/lib/client/ui-sound";
 import { vibrate } from "@/lib/client/haptics";
+import { useUiLanguage } from './LanguageProvider';
 
 type AchievementUnlock = { key: string; title: string; description: string };
 
@@ -24,6 +25,7 @@ function takePendingUnlocks(): AchievementUnlock[] {
 }
 
 export function AchievementToast() {
+  const { t } = useUiLanguage();
   const [current, setCurrent] = useState<AchievementUnlock | null>(null);
   const [queue, setQueue] = useState<AchievementUnlock[]>([]);
 
@@ -36,7 +38,7 @@ export function AchievementToast() {
   }, [current]);
 
   useEffect(() => {
-    drain();
+    queueMicrotask(drain);
     // Treinadores setam o storage SEM navegar: o polling cobre esse caso.
     const timer = setInterval(drain, 2000);
     return () => clearInterval(timer);
@@ -45,8 +47,7 @@ export function AchievementToast() {
   useEffect(() => {
     if (current || !queue.length) return;
     const [next, ...rest] = queue;
-    setCurrent(next);
-    setQueue(rest);
+    queueMicrotask(() => { setCurrent(next); setQueue(rest); });
     playSound("achievement");
     vibrate("celebrate");
     const hide = setTimeout(() => setCurrent(null), 4200);
@@ -58,7 +59,7 @@ export function AchievementToast() {
   return <div className="achievement-toast" role="status" aria-live="polite">
     <div className="flashcard-trophy celebrate"><TalkitoIcon name="trophy" size={28} /></div>
     <div className="row-copy">
-      <div className="row-title">Conquista desbloqueada: {current.title}</div>
+      <div className="row-title">{t('wu.misc.achievementUnlocked', { title: current.title })}</div>
       <div className="row-meta">{current.description}</div>
     </div>
   </div>;

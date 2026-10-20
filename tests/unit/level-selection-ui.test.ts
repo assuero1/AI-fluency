@@ -12,7 +12,7 @@ describe("language level selection UI contracts", () => {
     // também menciona o flag, então [1] intermediário não é a branch).
     const parts = form.split("if (languageSelectionOnly)");
     const branch = parts[parts.length - 1] ?? "";
-    expect(branch).toContain("Qual seu nível?");
+    expect(branch).toContain("onboarding.levelPrompt");
     expect(branch).toContain("LevelPills");
   });
 
@@ -33,6 +33,6 @@ describe("language level selection UI contracts", () => {
     const prefs = read("components/ProfilePreferences.tsx");
     expect(prefs).toContain("LevelPills");
     expect(prefs).toContain("savePreference({ level:");
-    expect(prefs).toContain("Qual seu nível?");
+    expect(prefs).toContain("onboarding.levelPrompt");
   });
 });

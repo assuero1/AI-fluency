@@ -1,3 +1,5 @@
+import { contextualVocabularyAiFixture } from "../helpers/contextual-vocabulary-ai";
+import { applyVocabularyAdoptionsDouble, durableVocabularyUsageDouble } from "../helpers/durable-vocabulary-usage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const messages = [
@@ -60,7 +62,7 @@ const createChatCompletion = vi.fn();
 let corrections: Array<{ id: string; fields: Record<string, unknown> }> = [];
 
 vi.mock("../../lib/ai/client", () => ({
-  createChatCompletion
+  createChatCompletion: async (...args: Parameters<typeof createChatCompletion>) => contextualVocabularyAiFixture(await createChatCompletion(...args), args[0])
 }));
 vi.mock("../../lib/learning/conversations", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../lib/learning/conversations")>();
@@ -84,6 +86,8 @@ vi.mock("../../lib/supabase/client", () => ({
     listRecordsWhereAll,
     getRecord,
     createRecord,
+    applyVocabularyAdoptionsToFeedback: (conversationId: string) => applyVocabularyAdoptionsDouble({ words, summaries: usageSummaries }, conversationId),
+    recordVocabularyUsageDurably: (...args: Parameters<ReturnType<typeof durableVocabularyUsageDouble>>) => durableVocabularyUsageDouble({ words, senses, summaries: usageSummaries }, createRecord, updateRecord)(...args),
     updateRecord
   })
 }));
@@ -139,7 +143,7 @@ describe("vocabulary integrity", () => {
 
     expect(candidates.find((item) => item.id === "user:work")?.occurrenceCount).toBe(3);
     expect(candidates.find((item) => item.id === "assistant:work")?.occurrenceCount).toBe(1);
-    expect(candidates.find((item) => item.id === "user:cafe")?.occurrenceCount).toBe(1);
+    expect(candidates.find((item) => item.id === "user:café")?.occurrenceCount).toBe(1);
   });
 
   it("has deterministic lemma fallbacks for supported languages", async () => {
@@ -181,7 +185,32 @@ describe("vocabulary integrity", () => {
     expect(filtered.map((candidate) => candidate.id)).not.toContain("assistant:work");
     expect(filtered.map((candidate) => candidate.id)).not.toContain("user:worked");
     expect(filtered.map((candidate) => candidate.id)).not.toContain("user:working");
-    expect(filtered.map((candidate) => candidate.id)).toContain("user:cafe");
+    expect(filtered.map((candidate) => candidate.id)).toContain("user:café");
+  });
+
+  it('batches final validation and reports only confirmed words when one pair is rejected', async () => {
+    createChatCompletion.mockResolvedValue({ content: JSON.stringify([
+      { id: 'user:work', lemma: 'work', translation: 'trabalhar' },
+      { id: 'user:café', lemma: 'café', translation: 'café' }
+    ]), tokensUsed: 1 });
+    const reviewer = await import('../../lib/learning/meaning-verification');
+    const approved = await import('../helpers/verified-meanings');
+    vi.mocked(reviewer.verifyVocabularyMeanings).mockImplementation(async (items, ...args) => {
+      const results = await approved.verifyVocabularyMeanings(items, ...args);
+      if (items.some(item => item.id === 'café')) results.set('café', { verdict: 'invalid', reason: 'Rejected at save' });
+      return results;
+    });
+    try {
+      const { saveSelectedVocabulary } = await import('../../lib/learning/vocabulary-selection');
+      const result = await saveSelectedVocabulary('batch-result-conversation', ['user:work', 'user:café']);
+      const finalBatches = vi.mocked(reviewer.verifyVocabularyMeanings).mock.calls.filter(([items]) => items.some(item => item.id === 'work'));
+      expect(finalBatches).toHaveLength(1);
+      expect(finalBatches[0][0].map(item => item.id)).toEqual(['work', 'café']);
+      expect(result.savedWords.map(word => word.displayText)).toEqual(['work']);
+      expect(words).toHaveLength(1);
+    } finally {
+      vi.mocked(reviewer.verifyVocabularyMeanings).mockImplementation(approved.verifyVocabularyMeanings);
+    }
   });
 
   it("increments by each missing occurrence and is idempotent on retries", async () => {
@@ -194,6 +223,8 @@ describe("vocabulary integrity", () => {
     const first = await saveSelectedVocabulary("conversation-1", ["user:work"]);
     const retry = await saveSelectedVocabulary("conversation-1", ["user:work"]);
 
+    expect(first.savedWords).toEqual([{ wordId: words[0].id, displayText: 'work', translation: 'trabalhar', candidateIds: ['user:work'] }]);
+    expect(retry.savedWords).toEqual(first.savedWords);
     expect(first.savedCount).toBe(3);
     expect(retry.savedCount).toBe(0);
     expect(words).toHaveLength(1);
@@ -201,6 +232,42 @@ describe("vocabulary integrity", () => {
     expect(occurrences).toHaveLength(0);
     expect(usageSummaries).toHaveLength(1);
     expect(usageSummaries[0].fields.correct_use_count).toBe(3);
+  });
+
+  it("automatically credits learned words and inflections without creating new words or calling AI", async () => {
+    words.push({ id: "word-1", fields: { user_id: "user-1", language_profile_id: "profile-1", lemma: "work", display_text: "work", translation: "trabalhar", total_uses: 0 } });
+    const { recordKnownVocabularyUsage, saveSelectedVocabulary } = await import("../../lib/learning/vocabulary-selection");
+    await recordKnownVocabularyUsage("conversation-1");
+    expect(words[0].fields.total_uses).toBe(5);
+    expect(words).toHaveLength(1);
+    expect(usageSummaries[0].fields.correct_use_count).toBe(5);
+    expect(createChatCompletion).not.toHaveBeenCalled();
+    await Promise.all([recordKnownVocabularyUsage("conversation-1"), recordKnownVocabularyUsage("conversation-1")]);
+    expect(words[0].fields.total_uses).toBe(5);
+    createChatCompletion.mockResolvedValue({ content: JSON.stringify([
+      { id: "user:work", lemma: "work", translation: "trabalhar" },
+      { id: "user:worked", lemma: "work", translation: "trabalhar" },
+      { id: "user:working", lemma: "work", translation: "trabalhar" }
+    ]), tokensUsed: 1 });
+    await saveSelectedVocabulary("conversation-1", ["user:work"]);
+    expect(words[0].fields.total_uses).toBe(5);
+  });
+
+  it("preserves older uses and only credits correct learner occurrences in the current profile", async () => {
+    words.push({ id: "word-1", fields: { user_id: "user-1", language_profile_id: "profile-1", lemma: "work", display_text: "work", translation: "trabalhar", total_uses: 7 } });
+    words.push({ id: "foreign", fields: { user_id: "user-2", language_profile_id: "profile-2", lemma: "cafe", display_text: "café", total_uses: 0 } });
+    corrections = [{ id: "correction-1", fields: { message_id: "message-user-1", original_text: "Work", corrected_text: "Job" } }];
+    const { recordKnownVocabularyUsage } = await import("../../lib/learning/vocabulary-selection");
+    await recordKnownVocabularyUsage("conversation-1");
+    await recordKnownVocabularyUsage("conversation-1");
+    expect(words[0].fields.total_uses).toBe(11);
+    expect(createChatCompletion).not.toHaveBeenCalled();
+    const { verifyVocabularyMeanings } = await import('../../lib/learning/meaning-verification');
+    expect(verifyVocabularyMeanings).not.toHaveBeenCalled();
+    expect(senses).toHaveLength(0);
+    expect(words[1].fields.total_uses).toBe(0);
+    expect(usageSummaries).toHaveLength(1);
+    expect(usageSummaries[0].fields.correction_count).toBe(0);
   });
 
   it("backfills only occurrences missing from an earlier partial save", async () => {
@@ -244,7 +311,8 @@ describe("vocabulary integrity", () => {
     const correction = [{ id: "correction-1", fields: { message_id: "message-user-1", original_text: "I go to work", corrected_text: "I went to work" } }];
     const candidates = extractVocabularyCandidates(correctedMessages, correction as never);
 
-    expect(candidates.find((item) => item.id === "user:go")?.eligible).toBe(false);
+    expect(candidates.find((item) => item.id === "user:go")).toBeUndefined();
+    expect(candidates.find((item) => item.id === "user:went")).toMatchObject({ eligible: true, correctOccurrenceCount: 0, incorrectOccurrenceCount: 1 });
     expect(candidates.find((item) => item.id === "user:work")?.eligible).toBe(true);
   });
 
@@ -266,7 +334,7 @@ describe("vocabulary integrity", () => {
     expect(words[0].fields.total_uses).toBe(2);
   });
 
-  it("rejects corrected occurrences on the server even when their id is submitted", async () => {
+  it("does not credit the erroneous occurrence when only unchanged uses are selected", async () => {
     corrections = [{ id: "correction-1", fields: { conversation_id: "conversation-1", message_id: "message-user-1", original_text: "Work", corrected_text: "Worked" } }];
     createChatCompletion.mockResolvedValue({
       content: JSON.stringify([{ id: "user:work", lemma: "work", translation: "trabalhar" }]),
@@ -276,8 +344,13 @@ describe("vocabulary integrity", () => {
 
     const result = await saveSelectedVocabulary("conversation-1", ["user:work"]);
 
-    expect(result.rejectedCount).toBe(1);
+    expect(result.rejectedCount).toBe(0);
     expect(result.savedCount).toBe(2);
     expect(words[0].fields.total_uses).toBe(2);
   });
+});
+
+vi.mock("../../lib/learning/meaning-verification", async () => {
+  const approved = await import("../helpers/verified-meanings");
+  return { verifyVocabularyMeanings: vi.fn(approved.verifyVocabularyMeanings), assertVerifiedMeanings: vi.fn(approved.assertVerifiedMeanings) };
 });

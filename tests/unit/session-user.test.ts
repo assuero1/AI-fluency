@@ -4,6 +4,7 @@ const getUser = vi.fn();
 const listRecordsWhereAll = vi.fn();
 
 vi.mock("@/lib/supabase/server", () => ({
+  getRequestBearerToken: vi.fn(async () => undefined),
   getRequestSupabaseClient: vi.fn(async () => ({ auth: { getUser } }))
 }));
 vi.mock("@/lib/supabase/client", () => ({

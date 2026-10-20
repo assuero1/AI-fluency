@@ -5,6 +5,7 @@ import { TalkitoIcon } from "./TalkitoIcon";
 import { burstConfetti } from "@/lib/client/confetti";
 import { playSound } from "@/lib/client/ui-sound";
 import { vibrate } from "@/lib/client/haptics";
+import { useUiLanguage } from "./LanguageProvider";
 import { CountUp } from "./CountUp";
 
 type SessionCelebrationProps = { score: number; eyebrow: string; children?: ReactNode };
@@ -16,6 +17,7 @@ export function SessionCelebration({ score, eyebrow, children }: SessionCelebrat
   // O guard em ref cobre o duplo efeito do StrictMode (dev): ele re-executa
   // os efeitos na MESMA instância de componente, e refs persistem entre essas
   // re-execuções — sem o guard a fanfarra toca duas vezes na mesma montagem.
+  const { t } = useUiLanguage();
   const celebratedRef = useRef(false);
 
   useEffect(() => {
@@ -29,7 +31,7 @@ export function SessionCelebration({ score, eyebrow, children }: SessionCelebrat
   return <>
     <div className="flashcard-trophy celebrate"><TalkitoIcon name="trophy" size={48} /></div>
     <div className="eyebrow">{eyebrow}</div>
-    <h1 className="title"><CountUp value={score} suffix="% de acerto" /></h1>
+    <h1 className="title"><CountUp value={score} suffix={t("wu.celebration.scoreSuffix")} /></h1>
     {children}
   </>;
 }
