@@ -1,5 +1,5 @@
 import { applyAudioRate } from "./audio-policy";
-import { ensureSpeakerPlaybackRoute, msUntilAudioRouteRestored } from "./speech";
+import { cancelRouteRenudge, ensureSpeakerPlaybackRoute, msUntilAudioRouteRestored } from "./speech";
 import { alignWords, hasUsableAlignment, tokenizeForCaptions, type AlignedToken, type WordTimestamp } from "./captions";
 import { claimActiveVoice, createStallTracker, samplePlaybackStall, releaseActiveVoice, unlockAudioForPlayback } from "@/components/voice-shared";
 
@@ -193,6 +193,7 @@ export class ProgressiveAudio {
       const wait = msUntilAudioRouteRestored();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       if (this.disposed || generation !== this.generation) return;
+      cancelRouteRenudge();
       ensureSpeakerPlaybackRoute();
       if (time > 0) {
         try {

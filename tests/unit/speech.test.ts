@@ -184,6 +184,52 @@ describe("route nudge element", () => {
     expect(audioSession.type).toBe("playback");
   });
 
+  it("cycles navigator.audioSession.type through auto to playback after mic usage even if JS still reads playback", async () => {
+    const writes: string[] = [];
+    let current = "playback";
+    const audioSession = {
+      get type() { return current; },
+      set type(next: string) {
+        writes.push(next);
+        current = next;
+      }
+    };
+    vi.stubGlobal("navigator", { audioSession });
+    const speech = await freshSpeech();
+    speech.prepareRouteNudgeElement({ setSession: false });
+    expect(writes).toEqual([]);
+    speech.markMicActive();
+    speech.releaseMicForPlayback();
+    expect(writes).toEqual(["auto", "playback"]);
+    expect(audioSession.type).toBe("playback");
+  });
+
+  it("cancels pending route renudge when mic restarts or playback claims the route", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(5_000_000);
+      const speech = await freshSpeech();
+      speech.prepareRouteNudgeElement();
+      const element = FakeAudio.instances[0];
+      await flushMicrotasks();
+      const playsAfterPrepare = element.playCount;
+
+      speech.releaseMicForPlayback();
+      expect(element.playCount).toBe(playsAfterPrepare + 1);
+      speech.cancelRouteRenudge();
+      vi.advanceTimersByTime(400);
+      expect(element.playCount).toBe(playsAfterPrepare + 1);
+
+      speech.releaseMicForPlayback();
+      expect(element.playCount).toBe(playsAfterPrepare + 2);
+      speech.markMicActive();
+      vi.advanceTimersByTime(400);
+      expect(element.playCount).toBe(playsAfterPrepare + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("still attempts a best-effort nudge on a fresh element without preparation", async () => {
     vi.useFakeTimers();
     try {

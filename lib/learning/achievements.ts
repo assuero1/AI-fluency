@@ -98,11 +98,22 @@ function parseSessionScore(focus: string | undefined) {
 async function collectAchievementSnapshot(userId: string): Promise<AchievementSnapshot> {
   const client = getTeableClient();
   const [userRecords, conversations, sessions, words, events] = await Promise.all([
-    client.listRecordsWhereAll<{ native_language_code?: NativeLanguageCode; current_streak?: number; last_practice_day?: string | null; timezone?: string }>("users", [{ field: "id", value: userId }]),
-    client.listRecordsWhereAll<{ status?: string; interaction_mode?: string; ended_at?: string; started_at?: string }>("conversations", [{ field: "user_id", value: userId }]),
-    client.listRecordsWhereAll<{ status?: string; type?: string; selected_word_count?: number; configuration_json?: string; focus?: string }>("practiceSessions", [{ field: "user_id", value: userId }]),
-    client.listRecordsWhereAll<{ review_state?: string }>("words", [{ field: "user_id", value: userId }]),
-    client.listRecordsWhereAll<{ event_name?: string; payload?: { sense_created?: boolean } | string }>("appEvents", [{ field: "user_id", value: userId }])
+    client.listRecordsWhereAll<{ native_language_code?: NativeLanguageCode; current_streak?: number; last_practice_day?: string | null; timezone?: string }>("users", [{ field: "id", value: userId }], {
+      columns: "id,native_language_code,current_streak,last_practice_day,timezone"
+    }),
+    client.listRecordsWhereAll<{ status?: string; interaction_mode?: string; ended_at?: string; started_at?: string }>("conversations", [{ field: "user_id", value: userId }], {
+      columns: "id,status,interaction_mode,ended_at,started_at"
+    }),
+    client.listRecordsWhereAll<{ status?: string; type?: string; selected_word_count?: number; configuration_json?: string; focus?: string }>("practiceSessions", [{ field: "user_id", value: userId }], {
+      columns: "id,status,type,selected_word_count,configuration_json,focus"
+    }),
+    client.listRecordsWhereAll<{ review_state?: string }>("words", [{ field: "user_id", value: userId }], {
+      columns: "id,review_state"
+    }),
+    client.listRecordsWhereAll<{ event_name?: string; payload?: { sense_created?: boolean } | string }>("appEvents", [{ field: "user_id", value: userId }], {
+      columns: "id,event_name,payload",
+      eventNameIn: ["new_words_attempt_judged", "progress_focus_practice_started", "calendar_feedback_practice_started"]
+    })
   ]);
 
   const user = userRecords[0];
@@ -154,7 +165,12 @@ export async function previewAchievements(
   additive: Partial<AchievementSnapshot> = {}
 ): Promise<AchievementUnlock[]> {
   const client = getTeableClient();
-  const base = await collectAchievementSnapshot(userId);
+  const [base, ownedRecords] = await Promise.all([
+    collectAchievementSnapshot(userId),
+    client.listRecordsWhereAll<{ achievement_key?: string }>("engagementAchievements", [{ field: "user_id", value: userId }], {
+      columns: "id,achievement_key"
+    })
+  ]);
   // `partial` substitui (campos que o hook conhece melhor que a query);
   // `additive` SOMA sobre a base (totais vitalícios que a sessão corrente
   // ainda não persistiu — ex.: palavras da sessão em curso).
@@ -169,10 +185,7 @@ export async function previewAchievements(
     )
   } as AchievementSnapshot;
 
-  const owned = new Set(
-    (await client.listRecordsWhereAll<{ achievement_key?: string }>("engagementAchievements", [{ field: "user_id", value: userId }]))
-      .map((record) => String(record.fields.achievement_key ?? ""))
-  );
+  const owned = new Set(ownedRecords.map((record) => String(record.fields.achievement_key ?? "")));
   const unlocked: AchievementUnlock[] = [];
   for (const definition of localizedAchievements(interfaceLocaleFor(base.nativeLanguageCode ?? "pt-BR"))) {
     if (owned.has(definition.key) || !definition.check(snapshot)) continue;

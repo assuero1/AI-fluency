@@ -154,9 +154,15 @@ export async function collectQuestInputs(userId: string, profileId: string, time
     { field: "language_profile_id", value: profileId }
   ];
   const [conversations, sessions, words] = await Promise.all([
-    client.listRecordsWhereAll<DayConversationFields>("conversations", scopeFilters),
-    client.listRecordsWhereAll<DaySessionFields>("practiceSessions", scopeFilters),
-    client.listRecordsWhereAll<DailyQueueWordFields>("words", scopeFilters)
+    client.listRecordsWhereAll<DayConversationFields>("conversations", scopeFilters, {
+      columns: "id,status,ended_at,started_at,duration_seconds"
+    }),
+    client.listRecordsWhereAll<DaySessionFields>("practiceSessions", scopeFilters, {
+      columns: "id,status,type,user_id,language_profile_id,ended_at,started_at,created_at,duration_seconds,selected_word_count,configuration_json,focus"
+    }),
+    client.listRecordsWhereAll<DailyQueueWordFields>("words", scopeFilters, {
+      columns: "id,first_used_at,last_reviewed_at,review_due_at,review_state,leech_flagged_at,lapse_count"
+    })
   ]);
   const summary = summarizeDayPractice({
     userId,

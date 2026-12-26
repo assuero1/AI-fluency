@@ -328,7 +328,7 @@ export class SupabaseTeableClient {
   async listRecordsWhereAll<TFields extends Record<string, unknown> = Record<string, unknown>>(
     tableKey: TeableTableKey,
     filters: Array<{ field: string; value: string }>,
-    options?: { statusIn?: string[]; orderBy?: string; ascending?: boolean; limit?: number; columns?: string; idIn?: string[] }
+    options?: { statusIn?: string[]; eventNameIn?: string[]; orderBy?: string; ascending?: boolean; limit?: number; columns?: string; idIn?: string[] }
   ) {
     const meta = tableMeta(tableKey);
     const db = await this.db();
@@ -340,6 +340,7 @@ export class SupabaseTeableClient {
           .order(options?.orderBy ?? "id", { ascending: options?.ascending ?? true })
           .range(from, from + pageSize - 1);
         if (options?.statusIn?.length) query = query.in("status", options.statusIn);
+        if (options?.eventNameIn?.length) query = query.in("event_name", options.eventNameIn);
         if (options?.idIn) query = query.in("id", options.idIn);
         for (const { field, value } of filters) {
           if (value === "") {

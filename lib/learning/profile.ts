@@ -112,6 +112,22 @@ export function getDailyNewCardsQuota(user: TeableRecord<UserFields>) {
 export const getActiveLanguageProfile = cache(async function getActiveLanguageProfile(user?: TeableRecord<UserFields>) {
   const client = getTeableClient();
   const profileId = user?.fields.active_language_id;
+
+  if (user) {
+    if (profileId && typeof client.getRecord === "function") {
+      const active = await client.getRecord<LanguageProfileFields>("languageProfiles", profileId).catch(() => null);
+      if (active && active.fields.user_id === user.id) return active;
+    }
+    if (typeof client.listRecordsWhereAll === "function") {
+      const owned = await client.listRecordsWhereAll<LanguageProfileFields>(
+        "languageProfiles",
+        [{ field: "user_id", value: user.id }],
+        { limit: 1 }
+      );
+      return owned[0] ?? null;
+    }
+  }
+
   const profiles = await client.listRecords<LanguageProfileFields>("languageProfiles", 50);
 
   if (profileId) {

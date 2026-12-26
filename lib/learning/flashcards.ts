@@ -506,8 +506,16 @@ export async function getDailyQueueSummary() {
     { field: "language_profile_id", value: profile.id }
   ];
   const [allWords, sessions] = await Promise.all([
-    client.listRecordsWhereAll<WordFields>("words", scopeFilters),
-    client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters)
+    client.listRecordsWhereAll<WordFields>("words", scopeFilters, {
+      columns: "id,first_used_at,last_reviewed_at,review_due_at,review_state,leech_flagged_at,lapse_count"
+    }),
+    client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", [
+      ...scopeFilters,
+      { field: "type", value: "flashcards" }
+    ], {
+      statusIn: ["completed", "active"],
+      columns: "id,type,status,user_id,language_profile_id,started_at,created_at,focus"
+    })
   ]);
   const scoped = allWords;
   return summarizeDailyQueue(scoped, sessions, { userId: user.id, profileId: profile.id }, {

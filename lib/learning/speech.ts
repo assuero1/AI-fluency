@@ -106,20 +106,43 @@ const AUDIO_ROUTE_RESTORE_MS = 800;
 const ROUTE_RENUDGE_DELAY_MS = 320;
 
 let micReleasedAt = 0;
+let micRouteDirty = false;
 let routeNudgeAudio: HTMLAudioElement | null = null;
 let routeNudgePrepared = false;
 let routeRenudgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Cancela o re-nudge agendado após o ditado (evita tocar sobre o áudio real). */
+export function cancelRouteRenudge() {
+  if (routeRenudgeTimer !== null) {
+    clearTimeout(routeRenudgeTimer);
+    routeRenudgeTimer = null;
+  }
+}
+
+/**
+ * Marca que o microfone está prestes a iniciar: o WebKit muda a AVAudioSession
+ * nativa para play-and-record sem atualizar navigator.audioSession.type no JS,
+ * então a próxima restauração precisa forçar um ciclo "auto" -> "playback".
+ */
+export function markMicActive() {
+  micRouteDirty = true;
+  cancelRouteRenudge();
+}
 
 /**
  * Informa ao navegador (Safari iOS 17+ / WebKit) que o áudio deve sair pela
  * rota de mídia ("playback" = alto-falante principal), e não pela rota de
  * comunicação/ligação (auricular).
  */
-export function setPlaybackAudioSession() {
+export function setPlaybackAudioSession(forceReset = false) {
   if (typeof navigator === "undefined") return;
   try {
     const audioSession = (navigator as Navigator & { audioSession?: { type?: string } }).audioSession;
-    if (audioSession && audioSession.type !== "playback") {
+    if (!audioSession) return;
+    if (audioSession.type !== "playback") {
+      audioSession.type = "playback";
+    } else if (forceReset) {
+      audioSession.type = "auto";
       audioSession.type = "playback";
     }
   } catch {
@@ -130,11 +153,15 @@ export function setPlaybackAudioSession() {
 /**
  * Garante rota de alto-falante antes de iniciar playback de TTS: suspende
  * o AudioContext de efeitos sonoros (que poderia segurar PlayAndRecord) e
- * força navigator.audioSession.type = "playback".
+ * força navigator.audioSession.type = "playback" (com ciclo auto->playback
+ * quando o microfone foi usado desde a última restauração).
  */
 export function ensureSpeakerPlaybackRoute() {
   suspendUiSoundContext();
-  setPlaybackAudioSession();
+  setPlaybackAudioSession(micRouteDirty);
+  if (micRouteDirty && msUntilAudioRouteRestored() === 0) {
+    micRouteDirty = false;
+  }
 }
 
 /**
@@ -145,13 +172,15 @@ export function ensureSpeakerPlaybackRoute() {
  */
 export function releaseMicForPlayback() {
   micReleasedAt = Date.now();
+  micRouteDirty = true;
   ensureSpeakerPlaybackRoute();
   nudgePlaybackRoute();
-  if (routeRenudgeTimer !== null) clearTimeout(routeRenudgeTimer);
+  cancelRouteRenudge();
   routeRenudgeTimer = setTimeout(() => {
     routeRenudgeTimer = null;
     ensureSpeakerPlaybackRoute();
     nudgePlaybackRoute();
+    micRouteDirty = false;
   }, ROUTE_RENUDGE_DELAY_MS);
 }
 
@@ -162,9 +191,9 @@ export function releaseMicForPlayback() {
  * disparado pela liberação do microfone, fora de qualquer gesto — é rejeitado
  * pelo iOS e nunca reconduz a rota ao alto-falante.
  */
-export function prepareRouteNudgeElement() {
+export function prepareRouteNudgeElement(options: { setSession?: boolean } = {}) {
   if (typeof window === "undefined" || typeof Audio === "undefined") return;
-  setPlaybackAudioSession();
+  if (options.setSession !== false) setPlaybackAudioSession();
   if (routeNudgePrepared) return;
   try {
     routeNudgeAudio ??= new Audio();

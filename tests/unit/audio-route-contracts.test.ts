@@ -41,6 +41,26 @@ describe("audio route contracts", () => {
     expect(read("lib/learning/speech.ts")).toContain("const AUDIO_ROUTE_RESTORE_MS = 800;");
   });
 
+  it("marks MessageAudioPlayer controls as data-silent so ButtonFeedback does not resume AudioContext on play", () => {
+    const player = read("components/MessageAudioPlayer.tsx");
+    expect(player.match(/data-silent/g)?.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("clears recognitionRestartTimerRef on stop, send, and finish and marks mic active before starting", () => {
+    const chat = read("components/ChatConversation.tsx");
+    expect(chat).toContain("clearRecognitionRestartTimer");
+    expect(chat).toContain("markMicActive()");
+    expect(chat).toContain("prepareRouteNudgeElement({ setSession: false })");
+    const trainer = read("components/FlashcardTrainer.tsx");
+    expect(trainer).toContain("markMicActive()");
+    expect(trainer).toContain("prepareRouteNudgeElement({ setSession: false })");
+  });
+
+  it("cancels pending route renudge before real playback begins", () => {
+    const progressive = read("lib/learning/progressive-audio.ts");
+    expect(progressive).toContain("cancelRouteRenudge()");
+  });
+
   it("discards the previous card audio when the VoiceButton text changes", () => {
     const button = read("components/VoiceButton.tsx");
     expect(button).toContain("const textRef = useRef(text);");

@@ -526,14 +526,26 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
     finishStage("retry_ms");
 
     // Só grava no banco as palavras que já têm frases validadas (zero órfãs).
+    // Deduplica por canonicalKey e persiste em paralelo para eliminar N*3 round-trips sequenciais.
     const now = new Date().toISOString();
     const reviewDue = new Date(Date.now() + 86_400_000).toISOString();
-    const usable: NewWordPreview[] = [];
-    const sentences: Array<{ word: NewWordPreview; generated: GeneratedSentence }> = [];
-
+    const uniqueEntries: Array<{ entry: BundledNewWord; canonicalKey: string }> = [];
+    const seenKeys = new Set<string>();
     for (const entry of bundled) {
       const canonicalKey = canonicalVocabularyKey(user.id, profile.id, entry.lemma);
-      let word: TeableRecord<WordFields> | undefined = allWords.find((item) => item.fields.canonical_key === canonicalKey);
+      if (seenKeys.has(canonicalKey)) continue;
+      seenKeys.add(canonicalKey);
+      uniqueEntries.push({ entry, canonicalKey });
+    }
+    const existingByKey = new Map(allWords.map((item) => [item.fields.canonical_key, item]));
+    const existingWordIds = uniqueEntries
+      .map(({ canonicalKey }) => existingByKey.get(canonicalKey)?.id)
+      .filter((id): id is string => Boolean(id));
+    const existingSensesByWord = existingWordIds.length ? await listSensesByWordIds(existingWordIds) : new Map<string, TeableRecord<WordSenseFields>[]>();
+
+    const persistedEntries = await Promise.all(uniqueEntries.map(async ({ entry, canonicalKey }) => {
+      let word = existingByKey.get(canonicalKey);
+      const isExistingWord = Boolean(word);
       if (!word) {
         try {
           word = await client.createRecord<WordFields>("words", {
@@ -553,7 +565,6 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
             first_used_at: now,
             review_due_at: reviewDue
           });
-          allWords.push(word);
         } catch (error) {
           if (!(error instanceof TeableRequestError) || ![400, 409, 422].includes(error.status)) throw error;
           word = (await client.listRecordsWhereAll<WordFields>("words", [
@@ -562,7 +573,9 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
           if (!word) throw error;
         }
       }
-      const existingSenses = await listSenses(client, word.id);
+      const existingSenses = isExistingWord
+        ? (existingSensesByWord.get(word.id) ?? [])
+        : await listSenses(client, word.id);
       const senseKey = canonicalSenseKey(user.id, profile.id, entry.lemma, entry.translation);
       let sense = existingSenses.find((item) => item.fields.sense_key === senseKey || item.fields.is_primary);
       if (!sense) {
@@ -586,7 +599,6 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
       } else if (!sense.fields.example_sentence && entry.sentences[0]?.text) {
         await updateWordSense(sense.id, { example_sentence: entry.sentences[0].text }).catch(() => undefined);
       }
-
       const preview: NewWordPreview = {
         wordId: word.id,
         senseId: sense.id,
@@ -594,8 +606,14 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
         translation: entry.translation,
         partOfSpeech: entry.partOfSpeech
       };
+      return { word, preview, generatedSentences: entry.sentences };
+    }));
+    const usable: NewWordPreview[] = [];
+    const sentences: Array<{ word: NewWordPreview; generated: GeneratedSentence }> = [];
+    for (const { word, preview, generatedSentences } of persistedEntries) {
+      if (!existingByKey.has(word.fields.canonical_key)) allWords.push(word);
       usable.push(preview);
-      for (const generated of entry.sentences) {
+      for (const generated of generatedSentences) {
         sentences.push({ word: preview, generated });
       }
     }
@@ -643,9 +661,6 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
       position
     }));
 
-    const freshSession = await client.getRecord<PracticeSessionFields>("practiceSessions", sessionId);
-    if (!freshSession || freshSession.fields.status !== "preparing") return;
-
     const activated = await client.updatePracticeSessionIfStatus<PracticeSessionFields>(sessionId, user.id, profile.id, "preparing", {
       status: "active",
       focus: JSON.stringify({
@@ -665,15 +680,17 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
       word_count: usable.length, card_count: cards.length, duration_ms: durationMs,
       stages, ai_calls: aiUsage.calls, ai_tokens: aiUsage.tokens, status: "active"
     });
-    await client.createEvent(user.id, "new_words_generation_completed", {
-      session_id: sessionId, requested_count: count, word_count: usable.length,
-      card_count: cards.length, duration_ms: durationMs, stages, ai_calls: aiUsage.calls,
-      ai_tokens: aiUsage.tokens, rejection_reasons: rejectionReasons
-    }).catch(() => undefined);
-    await client.createEvent(user.id, "new_words_session_started", {
-      session_id: sessionId, requested_count: count, word_count: usable.length,
-      sentence_count: cards.length, rejection_reasons: rejectionReasons
-    });
+    await Promise.all([
+      client.createEvent(user.id, "new_words_generation_completed", {
+        session_id: sessionId, requested_count: count, word_count: usable.length,
+        card_count: cards.length, duration_ms: durationMs, stages, ai_calls: aiUsage.calls,
+        ai_tokens: aiUsage.tokens, rejection_reasons: rejectionReasons
+      }).catch(() => undefined),
+      client.createEvent(user.id, "new_words_session_started", {
+        session_id: sessionId, requested_count: count, word_count: usable.length,
+        sentence_count: cards.length, rejection_reasons: rejectionReasons
+      })
+    ]);
 
     const warmTexts = cards.slice(0, 3).map((card) => card.audioText);
     await warmCachedSpeech(warmTexts, profile.fields.language_code).catch(() => undefined);
@@ -829,9 +846,10 @@ export async function completeNewWordsPractice(sessionId: string, clientCompleti
     if (resumed.status !== "effects_completed") throw new LearningStateError("A conclusão ainda está sendo reconciliada.", 503);
     return resumed.result;
   }
-  const [sentences, attempts] = await Promise.all([
+  const [sentences, attempts, words] = await Promise.all([
     listSentences(client, user.id, sessionId),
-    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "practice_session_id", sessionId)
+    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "practice_session_id", sessionId),
+    sessionWordPreviews(client, user.id, profile.id, session)
   ]);
   finishStage("cards_attempts_ms");
   const liveAttempts = attempts.filter((record) => !record.fields.undone_at);
@@ -852,7 +870,6 @@ export async function completeNewWordsPractice(sessionId: string, clientCompleti
   }).length;
   const score = sentences.length ? Math.round((correctSentences / sentences.length) * 100) : 0;
   const durationSeconds = newWordsActiveDurationSeconds(liveAttempts);
-  const words = await sessionWordPreviews(client, user.id, profile.id, session);
   finishStage("word_previews_ms");
   const newWordCount = newSpellingCredit({ ...session.fields, selected_word_count: words.length });
   const result: NewWordsSessionResult = {
@@ -965,12 +982,13 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
     { field: "user_id", value: user.id },
     { field: "language_profile_id", value: profile.id }
   ];
-  // Consulta escopada apenas à sessão atual (evita ler o histórico inteiro do usuário a cada frase).
-  const [rawSession, attemptRecords] = await Promise.all([
+  // Consulta escopada apenas à sessão atual (em paralelo, sem round-trip extra de listSentences).
+  const [rawSession, attemptRecords, sentences] = await Promise.all([
     typeof client.getRecord === "function"
       ? client.getRecord<PracticeSessionFields>("practiceSessions", sessionId).catch(() => null)
       : Promise.resolve(null),
-    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "practice_session_id", sessionId)
+    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "practice_session_id", sessionId),
+    listSentences(client, user.id, sessionId)
   ]);
   const session = rawSession && rawSession.fields.user_id === user.id && rawSession.fields.language_profile_id === profile.id
     && rawSession.fields.type === SESSION_TYPE && rawSession.fields.status === "active"
@@ -985,7 +1003,6 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
     .sort((a, b) => dateValue(a.fields.created_at || a.createdTime) - dateValue(b.fields.created_at || b.createdTime) || a.id.localeCompare(b.id));
 
   // Idempotência: mesma clientAttemptId devolve o julgamento persistido.
-  const sentences = await listSentences(client, user.id, sessionId);
   const existing = sessionAttempts.find((record) => record.fields.client_attempt_id === clientAttemptId);
   if (existing) return storedAttemptResult(existing, sentences, userTranslation, snapshot.nativeLanguageCode);
 
@@ -1001,7 +1018,6 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
     ? directWord
     : (await client.listRecordsWhereAll<WordFields>("words", scopeFilters)).find((item) => item.id === next.targetWordId);
   if (!word) throw new LearningStateError("Palavra da frase não encontrada.", 404);
-  const senses = (await listSensesByWordIds([word.id])).get(word.id) ?? [];
 
   // Fast-path determinístico: tradução exata ou equivalente simples responde instantaneamente sem chamar IA.
   const quickMatch = compareFlashcardAnswer(userTranslation, next.translation);
@@ -1009,7 +1025,7 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
   if (quickMatch === "exact" || quickMatch === "acceptable") {
     judgment = fallbackJudgment(userTranslation, next.translation, snapshot.nativeLanguageCode);
   } else {
-    judgment = await requestTeacherJudgment(next, word, senses, userTranslation, snapshot.nativeLanguageCode).catch(() => null) ?? fallbackJudgment(userTranslation, next.translation, snapshot.nativeLanguageCode);
+    judgment = await requestTeacherJudgment(next, word, [], userTranslation, snapshot.nativeLanguageCode).catch(() => null) ?? fallbackJudgment(userTranslation, next.translation, snapshot.nativeLanguageCode);
   }
 
   const senseCreated = false;

@@ -11,7 +11,7 @@ import { TalkitoIcon } from "./TalkitoIcon";
 import { compareAnswerForCard } from "@/lib/learning/flashcard-answer";
 import { advanceFlashcardQueue, createFlashcardQueue, selectNextQueueItem, rebuildFlashcardQueue } from "@/lib/learning/flashcard-queue";
 import type { AnswerMatch, DailyQueueSummary, Flashcard, FlashcardAnswer, FlashcardCriterion, FlashcardPracticeResult, FlashcardQueueKind, QueueItem } from "@/lib/learning/flashcard-contracts";
-import { prepareRouteNudgeElement, releaseMicForPlayback } from "@/lib/learning/speech";
+import { markMicActive, prepareRouteNudgeElement, releaseMicForPlayback } from "@/lib/learning/speech";
 import { playSound, suspendUiSoundContext } from "@/lib/client/ui-sound";
 import { vibrate } from "@/lib/client/haptics";
 import { comboAfterAnswer, comboSoundForStreak, initialComboState, type ComboState } from "@/lib/client/combo-tracker";
@@ -300,7 +300,7 @@ export function FlashcardTrainer() {
   }
 
   function toggleSpeech() {
-    prepareRouteNudgeElement();
+    prepareRouteNudgeElement({ setSession: false });
     suspendUiSoundContext();
     if (listening) { recognitionRef.current?.stop(); return; }
     const speechWindow = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
@@ -318,7 +318,7 @@ export function FlashcardTrainer() {
     // alto-falante — sem isso o próximo TTS saía no auricular no iOS.
     recognition.onerror = () => { setListening(false); setError(t('wu.review.dictationFailed')); releaseMicForPlayback(); };
     recognition.onend = () => { setListening(false); recognitionRef.current = null; releaseMicForPlayback(); inputRef.current?.focus(); };
-    setError(""); setListening(true); recognition.start();
+    setError(""); setListening(true); markMicActive(); recognition.start();
   }
 
   if (result) return <div className="flashcard-screen">

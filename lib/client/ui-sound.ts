@@ -1,5 +1,6 @@
 let ctx: AudioContext | null = null;
 let autoSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+let suspendGeneration = 0;
 
 /**
  * Suspende o AudioContext global de efeitos sonoros.
@@ -8,6 +9,7 @@ let autoSuspendTimer: ReturnType<typeof setTimeout> | null = null;
  * Playback (alto-falante) após o uso do microfone (SpeechRecognition).
  */
 export function suspendUiSoundContext() {
+  suspendGeneration += 1;
   if (autoSuspendTimer !== null) {
     clearTimeout(autoSuspendTimer);
     autoSuspendTimer = null;
@@ -100,8 +102,16 @@ export function playSound(name: SoundName) {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     ctx ??= new Ctx();
-    if (ctx.state === "suspended") void ctx.resume();
-    const now = ctx.currentTime;
+    const activeCtx = ctx;
+    const playGeneration = suspendGeneration;
+    if (activeCtx.state === "suspended") {
+      void activeCtx.resume().then(() => {
+        if (playGeneration !== suspendGeneration && activeCtx.state === "running") {
+          void activeCtx.suspend().catch(() => undefined);
+        }
+      }).catch(() => undefined);
+    }
+    const now = activeCtx.currentTime;
     let maxEndOffset = 0;
     for (const note of spec.notes) {
       const gain = ctx.createGain();

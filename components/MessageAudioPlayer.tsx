@@ -120,7 +120,7 @@ function SentencePlayer({ text, languageCode, showTranscript, preload = false }:
               {index === state.index && hasWords ? state.aligned.map((token, tokenIndex) => (
                 <span key={tokenIndex}>
                   {token.start !== undefined ? (
-                    <button type="button" className={`chat-word audio-word-button${tokenIndex === activeWord && active ? " active" : ""}`} onClick={() => player.current?.seek(index, token.start)} aria-label={t('wu.misc.audioFrom', { word: token.text })}>
+                    <button type="button" data-silent className={`chat-word audio-word-button${tokenIndex === activeWord && active ? " active" : ""}`} onClick={() => player.current?.seek(index, token.start)} aria-label={t('wu.misc.audioFrom', { word: token.text })}>
                       {token.text}
                     </button>
                   ) : token.text}{token.spaceAfter}
@@ -132,11 +132,11 @@ function SentencePlayer({ text, languageCode, showTranscript, preload = false }:
       ) : null}
       {state.status === "error" ? <p className="chat-audio-error-note" role="status">{t('wu.misc.audioUnavailable')}</p> : null}
       <div className="line-player-controls">
-        <button aria-label={hasWords ? t('wu.misc.audioBackWords') : t('wu.misc.audioBackSentence')} className="voice-icon-button" disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(-1)} type="button"><SkipBack aria-hidden="true" size={20} /></button>
-        <button aria-label={label} className={`voice-icon-button${state.status === "error" ? " audio-error" : ""}`} disabled={!lines.length} onClick={() => player.current?.toggle()} title={label} type="button">
+        <button aria-label={hasWords ? t('wu.misc.audioBackWords') : t('wu.misc.audioBackSentence')} className="voice-icon-button" data-silent disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(-1)} type="button"><SkipBack aria-hidden="true" size={20} /></button>
+        <button aria-label={label} className={`voice-icon-button${state.status === "error" ? " audio-error" : ""}`} data-silent disabled={!lines.length} onClick={() => player.current?.toggle()} title={label} type="button">
           {busy ? <span className="audio-waveform-loader" aria-hidden="true"><span className="audio-wave-bar" /><span className="audio-wave-bar" /><span className="audio-wave-bar" /></span> : state.status === "playing" ? <Pause aria-hidden="true" size={20} /> : state.status === "ended" ? <RotateCcw aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}
         </button>
-        <button aria-label={hasWords ? t('wu.misc.audioForwardWords') : t('wu.misc.audioForwardSentence')} className="voice-icon-button" disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(1)} type="button"><SkipForward aria-hidden="true" size={20} /></button>
+        <button aria-label={hasWords ? t('wu.misc.audioForwardWords') : t('wu.misc.audioForwardSentence')} className="voice-icon-button" data-silent disabled={busy || (!hasWords && lines.length < 2)} onClick={() => skip(1)} type="button"><SkipForward aria-hidden="true" size={20} /></button>
         <AudioSpeedControl />
       </div>
     </div>

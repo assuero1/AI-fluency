@@ -26,7 +26,7 @@ import { burstConfetti } from "@/lib/client/confetti";
 import type { ConversationFields, CorrectionFields, MessageFields, WordFields } from "@/lib/learning/conversations";
 import type { SelectionExplanation } from "@/lib/learning/selection-explanation";
 import { resolveSelectionState } from "@/lib/learning/selection-ui";
-import { joinSpeechSegments, prepareRouteNudgeElement, releaseMicForPlayback, speechLocale, speechRecognitionErrorMessage } from "@/lib/learning/speech";
+import { joinSpeechSegments, markMicActive, prepareRouteNudgeElement, releaseMicForPlayback, speechLocale, speechRecognitionErrorMessage } from "@/lib/learning/speech";
 import { computeActiveElapsedSeconds } from "@/lib/learning/chat-elapsed";
 import type { TeableRecord } from "@/lib/supabase/client";
 import { playSound, suspendUiSoundContext } from "@/lib/client/ui-sound";
@@ -222,7 +222,7 @@ export function ChatConversation({
     queueMicrotask(() => setSpeechSupport(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition ? "supported" : "unsupported"));
     return () => {
       listeningDesiredRef.current = false;
-      if (recognitionRestartTimerRef.current) clearTimeout(recognitionRestartTimerRef.current);
+      clearRecognitionRestartTimer();
       const recognition = recognitionRef.current;
       if (recognition) {
         recognition.onresult = null;
@@ -348,6 +348,7 @@ export function ChatConversation({
     // Destrava o elemento de nudge dentro do gesto de envio para garantir
     // restauração da rota ao alto-falante após qualquer ditado.
     prepareRouteNudgeElement();
+    clearRecognitionRestartTimer();
     if (isListening) {
       suppressSpeechCommitRef.current = true;
       listeningDesiredRef.current = false;
@@ -517,7 +518,15 @@ export function ChatConversation({
     finally { setIsExplaining(false); }
   }
 
+  function clearRecognitionRestartTimer() {
+    if (recognitionRestartTimerRef.current) {
+      clearTimeout(recognitionRestartTimerRef.current);
+      recognitionRestartTimerRef.current = null;
+    }
+  }
+
   function finishRecognitionSession() {
+    clearRecognitionRestartTimer();
     const recognition = recognitionRef.current;
     if (!recognition) return;
     // No iOS, nullificar os handlers e abortar libera a AVAudioSession de gravação,
@@ -533,17 +542,20 @@ export function ChatConversation({
   function toggleNativeSpeechRecognition() {
     if (isSending) return;
 
-    // Destrava o elemento de nudge dentro deste gesto do usuário e suspende
-    // o AudioContext de UI para não prender a AVAudioSession no auricular.
-    prepareRouteNudgeElement();
+    // Destrava o elemento de nudge dentro deste gesto do usuário (sem gravar
+    // audioSession="playback" antes do mic abrir) e suspende o AudioContext.
+    prepareRouteNudgeElement({ setSession: false });
     suspendUiSoundContext();
 
     if (isListening) {
       listeningDesiredRef.current = false;
+      clearRecognitionRestartTimer();
       recognitionRef.current?.stop();
       setIsListening(false);
       return;
     }
+
+    clearRecognitionRestartTimer();
 
     const SpeechRecognition =
       typeof window !== "undefined"
@@ -623,7 +635,10 @@ export function ChatConversation({
       speechFinalSegmentsRef.current = [];
       speechInterimRef.current = "";
       recognitionRestartTimerRef.current = setTimeout(() => {
+        recognitionRestartTimerRef.current = null;
+        if (!listeningDesiredRef.current || recognitionRef.current !== recognition) return;
         try {
+          markMicActive();
           recognition.start();
         } catch (restartError) {
           listeningDesiredRef.current = false;
@@ -635,6 +650,7 @@ export function ChatConversation({
     };
 
     try {
+      markMicActive();
       recognition.start();
     } catch (startError) {
       listeningDesiredRef.current = false;
