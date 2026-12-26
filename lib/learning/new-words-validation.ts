@@ -45,6 +45,85 @@ export function validateProposedWords(items: unknown, existingWords: ExistingBan
 }
 
 export type GeneratedSentence = { text: string; translation: string; supportWords?: Array<{ text: string; translation: string }> };
+export type BundledNewWord = ProposedWord & { sentences: GeneratedSentence[] };
+
+function sentenceContainsTargetRelaxed(sentence: string, lemma: string): boolean {
+  if (targetOccurrenceCount(sentence, lemma) >= 1) return true;
+  const normSentence = normalizeVocabularyTokenSafe(sentence);
+  const normLemma = normalizeVocabularyTokenSafe(lemma);
+  if (!normLemma) return false;
+  if (normSentence.includes(normLemma)) return true;
+  // Permite flexão simples de verbos/substantivos (ex.: prefixo de 4+ letras)
+  if (normLemma.length >= 4) {
+    const stem = normLemma.slice(0, Math.max(4, normLemma.length - 2));
+    return lexicalTokens(sentence).some((token) => token.startsWith(stem));
+  }
+  return false;
+}
+
+/**
+ * Valida o pacote único de palavras + frases retornado em 1 chamada de IA.
+ * Descarta duplicatas do banco, palavras sem tradução e palavras sem frases válidas.
+ */
+export function validateNewWordsBundle(
+  items: unknown,
+  existingWords: ExistingBankWord[],
+  count: number
+): { words: BundledNewWord[]; rejectionReasons: Record<string, number> } {
+  const rejectionReasons: Record<string, number> = {};
+  const reject = (reason: string) => { rejectionReasons[reason] = (rejectionReasons[reason] ?? 0) + 1; };
+  if (!Array.isArray(items) || count < 1) return { words: [], rejectionReasons };
+
+  const proposed = validateProposedWords(items, existingWords, count * 2);
+  const byNormLemma = new Map(proposed.map((word) => [normalizeVocabularyTokenSafe(word.lemma), word]));
+  const result: BundledNewWord[] = [];
+  const usedLemmas = new Set<string>();
+
+  for (const item of items) {
+    if (result.length >= count) break;
+    if (!item || typeof item !== "object") { reject("invalid_shape"); continue; }
+    const record = item as Record<string, unknown>;
+    const rawLemma = typeof record.lemma === "string" ? record.lemma.trim() : "";
+    const normLemma = normalizeVocabularyTokenSafe(rawLemma);
+    const word = byNormLemma.get(normLemma);
+    if (!word || usedLemmas.has(normLemma)) continue;
+
+    const rawSentences = Array.isArray(record.sentences) ? record.sentences : [];
+    const seen = new Set<string>();
+    const sentences: GeneratedSentence[] = [];
+    for (const raw of rawSentences) {
+      if (sentences.length >= SENTENCES_PER_WORD) break;
+      if (!raw || typeof raw !== "object") { reject("invalid_sentence"); continue; }
+      const entry = raw as Record<string, unknown>;
+      const text = typeof entry.text === "string" ? entry.text.trim() : "";
+      const translation = typeof entry.translation === "string" ? entry.translation.trim() : "";
+      if (!text || !translation) { reject("empty_sentence"); continue; }
+      const lexicalCount = countLexicalWords(text);
+      if (lexicalCount < NEW_WORDS_SENTENCE_MIN_WORDS || lexicalCount > NEW_WORDS_SENTENCE_MAX_WORDS + 2) { reject("sentence_length"); continue; }
+      if (/```|https?:\/\/|\b(?:json|translation)\b/iu.test(text)) { reject("technical_tokens"); continue; }
+      if (!sentenceContainsTargetRelaxed(text, word.lemma)) { reject("target_missing"); continue; }
+      const key = text.toLocaleLowerCase();
+      if (seen.has(key)) { reject("duplicate"); continue; }
+      seen.add(key);
+
+      const rawSupport = Array.isArray(entry.supportWords) ? entry.supportWords : [];
+      const supportWords = rawSupport
+        .filter((hint): hint is { text: string; translation: string } =>
+          Boolean(hint && typeof hint === "object" && typeof (hint as Record<string, unknown>).text === "string" && typeof (hint as Record<string, unknown>).translation === "string"
+            && ((hint as Record<string, unknown>).text as string).trim().length > 0
+            && ((hint as Record<string, unknown>).translation as string).trim().length > 0))
+        .map((hint) => ({ text: hint.text.trim().slice(0, 80), translation: hint.translation.trim().slice(0, 160) }))
+        .slice(0, 6);
+
+      sentences.push({ text, translation, ...(supportWords.length ? { supportWords } : {}) });
+    }
+    if (sentences.length === 0) { reject("no_valid_sentences"); continue; }
+    usedLemmas.add(normLemma);
+    result.push({ ...word, sentences });
+  }
+
+  return { words: result, rejectionReasons };
+}
 
 /**
  * Valida as frases geradas pela IA contra o repertório do aluno: tamanho

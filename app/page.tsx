@@ -17,7 +17,7 @@ export default async function HomePage() {
   if (home.profile?.languageCode) after(() => warmKokoroLanguage(home.profile?.languageCode));
 
   return (
-    <AppShell activeNav="inicio">
+    <AppShell activeNav="inicio" streak={home.practice.streak}>
       <HomeDashboard home={home} />
     </AppShell>
   );

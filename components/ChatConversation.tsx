@@ -470,7 +470,7 @@ export function ChatConversation({
       const response = await fetch(`/api/conversations/${conversation.id}/end`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pausedMs: currentPausedMs() })
+        body: JSON.stringify({ pausedMs: currentPausedMs(), completionMode: "fast-v1" })
       });
       const data = (await response.json()) as { ok?: boolean; error?: string; redirectTo?: string };
       if (!response.ok || !data.ok) throw new Error(data.error ?? t("chat.finishError"));

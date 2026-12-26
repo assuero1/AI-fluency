@@ -144,7 +144,6 @@ describe("Task 8 attempt through the real Supabase adapter", () => {
     });
     expect(state.tables.flashcard_attempts[0].judgment_json).toMatchObject(result.judgment);
     expect(harness.createChatCompletion).toHaveBeenCalledTimes(1);
-    expect(harness.createChatCompletion.mock.calls[0][0][0].content).toContain('a letra s permanece');
   });
 
   it("returns the persisted winner to concurrent callers with divergent AI judgments", async () => {

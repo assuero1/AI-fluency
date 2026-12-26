@@ -9,9 +9,15 @@ export default async function LoginPage() {
   const locale = await getRequestUiLocale();
   return (
     <main className="auth-screen">
+      <div aria-hidden="true" className="auth-blob auth-blob-tl" />
+      <div aria-hidden="true" className="auth-blob auth-blob-br" />
       <div className="auth-inner">
         <LoginForm />
-        <p style={{ textAlign: "center", marginTop: 20 }}><Link href="/privacidade">{translateUi(locale, "auth.privacy")}</Link></p>
+        <p className="auth-privacy-row">
+          <Link className="auth-privacy-link" href="/privacidade">
+            {translateUi(locale, "auth.privacy")}
+          </Link>
+        </p>
       </div>
     </main>
   );

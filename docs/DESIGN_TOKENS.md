@@ -4,10 +4,11 @@ Fonte da verdade: `app/globals.css` (`:root` + blocos anexados ao fim). Este doc
 
 ## Identidade
 
-- Estilo: "chunky playful" — cartunesco e colorido estilo Duolingo, sem ser infantil (público adulto).
-- Fonte: `Nunito` (variable, pesos usados 620–900), carregada via `next/font` em `app/layout.tsx` como `--font-nunito`.
-- Fundo do app: off-white quente `--bg: #faf8f5`.
-- Cor da marca (seção default): `--brand: #58cc02`.
+- Estilo: **Tactile Playful 3D** (mesmo design system do Ritmo Habits) — acolhedor, nítido e tátil com fundo creme quente, bordas `2px` e lábio inferior 3D.
+- Fontes: `Fredoka` (display — títulos, botões, navegação, métricas, `--font-fredoka`) + `Nunito` (corpo, pesos 500–800, `--font-nunito`), carregadas via `next/font/google` em `app/layout.tsx`.
+- Fundo do app: creme quente `--bg: #fffbf2` (`--bg-cream-alt: #f7f0e2`, superfícies `#ffffff` e `#fffdf8`, borda `#e8dfce`, lábio `#e3d7c1`).
+- Cor da marca (seção default): `--brand: #58cc02` (lábio `--brand-deep: #46a302`, pastel `--brand-soft: #dcfce7`).
+- Layout responsivo: Sidebar fixa à esquerda no Desktop (`>= 768px`) + Bottom Bar fixa no Mobile (`< 768px`).
 
 ## Superfícies e texto
 

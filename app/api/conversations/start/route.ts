@@ -1,3 +1,4 @@
+import { isNewConversationVocabularyPolicy } from "@/lib/learning/conversation-vocabulary-policy";
 import { handleApiError, jsonOk } from "@/lib/api/responses";
 import { after } from "next/server";
 import { flushConversationEventWrites, startConversation } from "@/lib/learning/conversations";
@@ -6,7 +7,7 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
     if (body.vocabularyModel !== undefined && body.vocabularyModel !== 'surface-v1') return jsonOk({ ok: false, error: 'Invalid vocabulary model.' }, { status: 400 });
-    if (body.vocabularyPolicy !== undefined && (body.vocabularyPolicy !== 'word-count-new-only-v1' || body.vocabularyModel !== 'surface-v1')) return jsonOk({ ok: false, error: 'Invalid vocabulary policy.' }, { status: 400 });
+    if (body.vocabularyPolicy !== undefined && (!isNewConversationVocabularyPolicy(body.vocabularyPolicy) || body.vocabularyModel !== 'surface-v1')) return jsonOk({ ok: false, error: 'Invalid vocabulary policy.' }, { status: 400 });
     const result = await startConversation({
       topicId: typeof body.topicId === "string" ? body.topicId : undefined,
       title: typeof body.title === "string" ? body.title : undefined,

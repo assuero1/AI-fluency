@@ -5,8 +5,8 @@ import { useLearningFetch, useUiLanguage } from "./LanguageProvider";
 import { speechLocaleFor, type NativeLanguageCode } from "@talkito/contracts";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { Check, Layers, Mic, MicOff, RotateCcw } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Layers, Mic, MicOff, RotateCcw } from "lucide-react";
 import { TalkitoIcon } from "./TalkitoIcon";
 import { compareAnswerForCard } from "@/lib/learning/flashcard-answer";
 import { advanceFlashcardQueue, createFlashcardQueue, selectNextQueueItem, rebuildFlashcardQueue } from "@/lib/learning/flashcard-queue";
@@ -99,7 +99,7 @@ export function FlashcardTrainer() {
     };
   }, []);
 
-  async function loadOverview() {
+  const loadOverview = useCallback(async () => {
     try {
       const response = await fetch("/api/practice/flashcards", { cache: "no-store" });
       const data = await response.json() as { ok?: boolean; activeSession?: typeof resumable; dailyQueue?: DailyQueueSummary | null };
@@ -108,7 +108,7 @@ export function FlashcardTrainer() {
         setDailyQueue(data.dailyQueue ?? null);
       }
     } catch { /* overview é best-effort; a sessão custom continua disponível */ }
-  }
+  }, [fetch]);
 
   useEffect(() => {
     // Handoff 1-toque (ex.: "Revisar em cards" do treino de palavras novas):
@@ -134,7 +134,7 @@ export function FlashcardTrainer() {
     } catch { /* storage bloqueado: segue o fluxo normal */ }
     void loadOverview();
     });
-  }, []);
+  }, [loadOverview]);
 
   useEffect(() => {
     if (wait !== "boot") { queueMicrotask(() => setBootCancellable(false)); return; }
@@ -435,26 +435,62 @@ export function FlashcardTrainer() {
       <h2 className="section-title">{t("review.todayQueue")}</h2>
       {dailyQueue.sessionCardCount > 0 ? <>
         <p className="row-meta">{t('wu.review.dailyQueue', { due: String(dailyQueue.dueCount), new: String(dailyQueue.newCount), session: String(dailyQueue.sessionCardCount), minutes: String(dailyQueue.estimatedMinutes) })}{dailyQueue.remainingCount > 0 ? ` · ${t('wu.review.remainingLater', { count: dailyQueue.remainingCount })}` : ''}</p>
-        <button className="green-button full-button" disabled={busy} onClick={() => void start("daily")} type="button"><TalkitoIcon name="brain" size={20} className="inline-block mr-2" /> {t("review.startToday")}</button>
+        <button className="green-button full-button" disabled={busy} onClick={() => void start("daily")} type="button"><TalkitoIcon name="brain" size={22} className="inline-block mr-2" /> {t("review.startToday")}</button>
       </> : <EmptyState talkitoIcon="brain" mascotSrc="/mascot.png" title={dailyQueue.introducedToday > 0 ? t("review.todayDone") : t("review.nothingToday")} description={dailyQueue.introducedToday > 0 ? t("review.moreTomorrow") : t("review.chatOrCustom")} />}
-      <div className="top-row row-meta">
-        <span>{t("review.newPerDay")}</span>
-        <span className="quota-stepper">
-          <button aria-label={t("review.decreaseNew")} className="stepper-button" disabled={dailyQueue.quota <= 0} onClick={() => changeQuota(-1)} type="button">−</button>
-          <strong>{dailyQueue.quota}</strong>
-          <button aria-label={t("review.increaseNew")} className="stepper-button" disabled={dailyQueue.quota >= 50} onClick={() => changeQuota(1)} type="button">+</button>
-        </span>
-      </div>
-      <p className="row-meta">{t("review.dailyQuotaHelp")}</p>
     </section> : null}
-    {dailyQueue && dailyQueue.difficultCount > 0 ? <button className="outline-button full-button" disabled={busy} onClick={() => void start("difficult")} type="button">{t('wu.review.difficultOnly', { count: dailyQueue.difficultCount })}</button> : null}
-    <button className="outline-button full-button" onClick={() => setCustomOpen((open) => !open)} type="button">{t("review.custom")}</button>
-    {customOpen ? <>
-      <section className="section"><h2 className="section-title">{t("review.whichWords")}</h2><p className="row-meta">{t("review.dueFirst")}</p><div className="flashcard-choice-grid"><button className={criterion === "least_used" ? "choice-card active" : "choice-card"} onClick={() => setCriterion("least_used")} type="button"><Layers aria-hidden="true" size={20} /><div><strong>{t("review.leastUsed")}</strong><span>{t("review.lessPractice")}</span></div></button><button className={criterion === "oldest" ? "choice-card active" : "choice-card"} onClick={() => setCriterion("oldest")} type="button"><TalkitoIcon name="clock-timer" size={20} /><div><strong>{t("review.unusedLongest")}</strong><span>{t("review.recoverVocabulary")}</span></div></button></div></section>
-      <section className="section"><div className="top-row"><h2 className="section-title">{t("review.wordQuantity")}</h2><strong>{count}</strong></div><input aria-label={t("review.wordQuantity")} className="flashcard-range" min="2" max="30" onChange={(event) => setCount(Number(event.target.value))} step="1" type="range" value={count} /><div className="top-row row-meta"><span>2</span><span>30</span></div></section>
-      <div className="soft-card"><TalkitoIcon name="sparkles" size={24} /><div><strong>{t("review.howWorks")}</strong><p className="row-meta">{t("review.schedulingHelp")}</p></div></div>
-      <button className="green-button full-button" disabled={busy} onClick={() => void start("custom")} type="button"><TalkitoIcon name="brain" size={20} className="inline-block mr-2" /> {t('review.buildCount', { count })}</button>
-    </> : null}
+
+    <div className="setup-advanced">
+      <button
+        aria-expanded={customOpen}
+        className="setup-advanced-toggle"
+        onClick={() => setCustomOpen((open) => !open)}
+        type="button"
+      >
+        <span>Mais opções de revisão</span>
+        <ChevronDown
+          aria-hidden="true"
+          size={18}
+          style={{ transform: customOpen ? "rotate(180deg)" : "none", transition: "transform 160ms ease" }}
+        />
+      </button>
+
+      {customOpen ? (
+        <div className="setup-advanced-body">
+          {dailyQueue ? (
+            <>
+              <div className="top-row row-meta">
+                <span>{t("review.newPerDay")}</span>
+                <span className="quota-stepper">
+                  <button aria-label={t("review.decreaseNew")} className="stepper-button" disabled={dailyQueue.quota <= 0} onClick={() => changeQuota(-1)} type="button">−</button>
+                  <strong>{dailyQueue.quota}</strong>
+                  <button aria-label={t("review.increaseNew")} className="stepper-button" disabled={dailyQueue.quota >= 50} onClick={() => changeQuota(1)} type="button">+</button>
+                </span>
+              </div>
+              <p className="row-meta">{t("review.dailyQuotaHelp")}</p>
+            </>
+          ) : null}
+          {dailyQueue && dailyQueue.difficultCount > 0 ? (
+            <button className="outline-button full-button" disabled={busy} onClick={() => void start("difficult")} type="button">
+              {t('wu.review.difficultOnly', { count: dailyQueue.difficultCount })}
+            </button>
+          ) : null}
+          <section className="section" style={{ marginTop: 8 }}>
+            <h2 className="section-title">{t("review.whichWords")}</h2>
+            <p className="row-meta">{t("review.dueFirst")}</p>
+            <div className="flashcard-choice-grid">
+              <button className={criterion === "least_used" ? "choice-card active" : "choice-card"} onClick={() => setCriterion("least_used")} type="button"><Layers aria-hidden="true" size={20} /><div><strong>{t("review.leastUsed")}</strong><span>{t("review.lessPractice")}</span></div></button>
+              <button className={criterion === "oldest" ? "choice-card active" : "choice-card"} onClick={() => setCriterion("oldest")} type="button"><TalkitoIcon name="clock-timer" size={22} /><div><strong>{t("review.unusedLongest")}</strong><span>{t("review.recoverVocabulary")}</span></div></button>
+            </div>
+          </section>
+          <section className="section" style={{ marginTop: 8 }}>
+            <div className="top-row"><h2 className="section-title">{t("review.wordQuantity")}</h2><strong>{count}</strong></div>
+            <input aria-label={t("review.wordQuantity")} className="flashcard-range" min="2" max="30" onChange={(event) => setCount(Number(event.target.value))} step="1" type="range" value={count} />
+            <div className="top-row row-meta"><span>2</span><span>30</span></div>
+          </section>
+          <button className="green-button full-button" disabled={busy} onClick={() => void start("custom")} type="button"><TalkitoIcon name="brain" size={20} className="inline-block mr-2" /> {t('review.buildCount', { count })}</button>
+        </div>
+      ) : null}
+    </div>
     {wait === "boot" ? <>
       <LoadingScene variant="overlay" moment="enter" palette="palavras" title={t("review.building")} />
       {bootCancellable ? <button className="overlay-cancel" onClick={() => { setWait("none"); setBusy(false); }} type="button">{t('common.cancel')}</button> : null}

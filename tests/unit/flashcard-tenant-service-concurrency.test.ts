@@ -44,7 +44,8 @@ describe('authenticated flashcard service concurrency', () => {
       return [];
     });
     listRecordsWhere.mockImplementation(async (table: string, field: string, value: string) => {
-      if (field !== 'user_id' || value !== owner.id) return [];
+      const valid = (field === 'user_id' && value === owner.id) || (field === 'practice_session_id' && value === session.id);
+      if (!valid) return [];
       if (table === 'flashcards') return [cardRecord];
       if (table === 'flashcardAttempts') return [];
       return [];

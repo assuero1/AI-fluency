@@ -24,49 +24,27 @@ export default async function WordsPage({ searchParams }: WordsPageProps) {
   const params = await searchParams;
   const filter = normalizeWordFilter(params?.filter);
   const data = await getWordsData(filter, params?.q ?? "", Number(params?.page ?? "1"));
-  const progress = Math.max(0, Math.min(100, (data.summary.weeklyNew / Math.max(1, data.summary.weeklyGoal)) * 100));
 
   return (
     <AppShell activeNav="palavras" section="palavras">
       <ScreenHeader title={t('wu.words.title')} subtitle={t('wu.words.saved', { count: data.summary.totalWords })} />
       <Link className="flashcard-entry" href="/palavras/treino">
-        <div className="flashcard-entry-icon"><TalkitoIcon name="brain" size={28} /></div><div className="row-copy"><div className="eyebrow"><TalkitoIcon name="sparkles" size={16} /> {t('wu.words.smartReview')}</div><div className="row-title">{t('wu.words.cards')}</div><div className="row-meta">{data.dailyQueue && data.dailyQueue.dueCount + data.dailyQueue.newCount > 0 ? t('wu.words.todayQueue', { due: String(data.dailyQueue.dueCount), new: String(data.dailyQueue.newCount) }) : t('wu.words.queueHint')}</div></div><ChevronRight aria-hidden="true" size={20} />
+        <div className="flashcard-entry-icon"><TalkitoIcon name="brain" size={34} /></div><div className="row-copy"><div className="eyebrow"><TalkitoIcon name="sparkles" size={16} /> {t('wu.words.smartReview')}</div><div className="row-title">{t('wu.words.cards')}</div><div className="row-meta">{data.dailyQueue && data.dailyQueue.dueCount + data.dailyQueue.newCount > 0 ? t('wu.words.todayQueue', { due: String(data.dailyQueue.dueCount), new: String(data.dailyQueue.newCount) }) : t('wu.words.queueHint')}</div></div><ChevronRight aria-hidden="true" size={20} />
       </Link>
       <section className="section">
-        <div className="word-summary-card">
-          <div className="word-summary">
-            <div>
-              <div className="word-big">{data.summary.totalUses}</div>
-              <div className="row-meta">{t('wu.words.uses')}</div>
-            </div>
-            <div>
-              <div className="row-title text-accent">
-                +{data.summary.weeklyNew}
-              </div>
-              <div className="row-meta">{t('wu.words.weekNew')}</div>
-              <div className="row-title mt-3">
-                {data.summary.toReview}
-              </div>
-              <div className="row-meta">{t('wu.words.toReview')}</div>
-            </div>
+        <div className="words-compact-stats">
+          <div className="words-stat-item">
+            <strong>{data.summary.totalWords}</strong>
+            <span>No banco</span>
           </div>
-          <div className="progress-line">
-            <span style={{ width: `${progress}%` }} />
+          <div className="words-stat-item">
+            <strong className="text-accent">{data.summary.toReview}</strong>
+            <span>{t('wu.words.toReview')}</span>
           </div>
-          <div className="row-meta">{t('wu.words.weekGoal', { current: String(data.summary.weeklyNew), goal: String(data.summary.weeklyGoal) })}</div>
-          {data.summary.totalWords > 0 ? (
-            <div className="word-distribution-wrap">
-              <div aria-label={t('wu.words.distributionA11y', { strong: String(data.summary.strongWords), learning: String(data.summary.learningWords), review: String(data.summary.reviewWords), unused: String(data.summary.unusedWords) })} className="word-distribution" role="img">
-                {data.summary.learningWords > 0 ? <span className="wd-learning" style={{ flexGrow: data.summary.learningWords }} /> : null}
-                {data.summary.reviewWords > 0 ? <span className="wd-consolidating" style={{ flexGrow: data.summary.reviewWords }} /> : null}
-                {data.summary.strongWords > 0 ? <span className="wd-strong" style={{ flexGrow: data.summary.strongWords }} /> : null}
-                {data.summary.unusedWords > 0 ? <span className="wd-unused" style={{ flexGrow: data.summary.unusedWords }} /> : null}
-              </div>
-              <div className="word-distribution-caption">
-                {t('wu.words.distribution', { strong: String(data.summary.strongWords), learning: String(data.summary.learningWords), review: String(data.summary.reviewWords), unused: String(data.summary.unusedWords) })}
-              </div>
-            </div>
-          ) : null}
+          <div className="words-stat-item">
+            <strong>{data.summary.strongWords}</strong>
+            <span>Dominadas</span>
+          </div>
         </div>
       </section>
 

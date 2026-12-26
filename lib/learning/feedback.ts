@@ -90,6 +90,7 @@ async function finalizeConversation(conversationId: string, options: Conversatio
   const sessionUser = await getSessionUser();
   const timeZone = resolveTimeZone(sessionUser?.fields?.timezone);
   const wasCompleted = context.conversation.fields.status === 'completed';
+  if (wasCompleted && context.conversation.fields.completion_review && context.conversation.fields.completion_review.status !== 'ready') throw new LearningStateError('A avaliação desta conversa ainda não está disponível.', 409);
   if (!isMutableConversationStatus(context.conversation.fields.status)) {
     if (!wasCompleted) throw new LearningStateError("Esta conversa não pode ser encerrada neste estado.");
     await options.beforeCompletion?.();
@@ -116,7 +117,8 @@ async function finalizeConversation(conversationId: string, options: Conversatio
       { field: "language_profile_id", value: context.conversation.fields.language_profile_id }
     ])),
     client.listRecords<DailyFeedbackFields>("dailyFeedbacks", 180),
-    client.listRecords<ConversationFields>("conversations", 300)
+    client.listRecords<ConversationFields>("conversations", 300),
+    credits.then(() => client.listRecordsWhere<WordUsageSummaryFields>("wordUsageSummaries", "conversation_id", context.conversation.id))
   ]);
   // The summary model can work from the transcript and corrections. Starting it
   // now overlaps its latency with the database reads needed for persistence.
@@ -128,7 +130,7 @@ async function finalizeConversation(conversationId: string, options: Conversatio
     [],
     readSessionLanguageSnapshot(context.conversation.fields, context.profile?.fields.language_code ?? "en").nativeLanguageCode
   );
-  const [[words, feedbacks, conversations], summary] = await Promise.all([
+  const [[words, feedbacks, conversations, usageSummaries], summary] = await Promise.all([
     supportingData,
     summaryRequest
   ]);
@@ -171,7 +173,7 @@ async function finalizeConversation(conversationId: string, options: Conversatio
 
   if (!wasCompleted || context.conversation.fields.completion_effects_pending) await recoverConversationXp(context, sessionUser, timeZone);
 
-  const completionSummary = buildCompletionSummary(context, completedConversation, dailyFeedback, [], words);
+  const completionSummary = buildCompletionSummary(context, completedConversation, dailyFeedback, usageSummaries, words);
   if (completionCache.size >= MAX_COMPLETION_CACHE_ENTRIES) {
     const oldestKey = completionCache.keys().next().value;
     if (oldestKey) completionCache.delete(oldestKey);
@@ -188,7 +190,7 @@ async function finalizeConversation(conversationId: string, options: Conversatio
   };
 }
 
-async function recoverConversationXp(
+export async function recoverConversationXp(
   context: NonNullable<Awaited<ReturnType<typeof getConversation>>>,
   sessionUser: Awaited<ReturnType<typeof getSessionUser>>,
   timeZone: string
@@ -252,15 +254,17 @@ async function getPersistedCompletion(
   };
 }
 
-export async function getConversationSummary(conversationId: string) {
+export async function getConversationSummary(conversationId: string, preloadedContext?: NonNullable<Awaited<ReturnType<typeof getConversation>>>) {
+  // Cached summaries contain the transcript and vocabulary. Reuse the same
+  // owner/profile and language compatibility checks as an uncached read.
+  const context = preloadedContext ?? await getConversation(conversationId);
+  if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
+
   const cached = completionCache.get(conversationId);
   if (cached) {
     completionCache.delete(conversationId);
     if (cached.expiresAt > Date.now()) return withVocabularyUsageStats(cached.value);
   }
-  const context = await getConversation(conversationId);
-  if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
-
   if (getConversationSummaryAvailability(context.conversation.fields.status, true) === "not_completed") {
     throw new LearningStateError("Finalize esta conversa antes de abrir o resumo.", 409);
   }
@@ -628,7 +632,9 @@ export async function startCalendarPractice(date: string) {
     title,
     mode: "calendar_focus",
     source: "calendar_based",
-    reason
+    reason,
+    vocabularyModel: "surface-v1",
+    vocabularyPolicy: "hunt-words-only-v1"
   });
 
   await getTeableClient().createEvent(created.user.id, "calendar_feedback_practice_started", {
@@ -689,7 +695,7 @@ async function generateConversationSummary(
   }
 }
 
-async function saveDailyFeedback(
+export async function saveDailyFeedback(
   conversation: TeableRecord<ConversationFields>,
   corrections: TeableRecord<CorrectionFields>[],
   words: TeableRecord<WordFields>[],
@@ -699,7 +705,9 @@ async function saveDailyFeedback(
     feedbacks: TeableRecord<DailyFeedbackFields>[];
     conversations: TeableRecord<ConversationFields>[];
     timeZone?: string;
-  }
+    atomic?: boolean;
+  },
+  attempt = 0
 ) {
   const client = getTeableClient();
   const timeZone = resolveTimeZone(preloaded?.timeZone);
@@ -724,10 +732,13 @@ async function saveDailyFeedback(
     } catch { /* legacy/corrupt archive is repaired by the ordinary aggregation */ }
   }
 
+  let archivedFeedbackIds = new Set<string>();
+  try { archivedFeedbackIds = new Set(Object.keys(JSON.parse(existing?.fields.content_language_snapshots ?? '{}'))); } catch { /* Historical feedback can have no archive. */ }
   const previousCompletedCount = conversations.filter(
     (item) =>
       item.id !== conversation.id &&
       item.fields.status === "completed" &&
+      (!preloaded?.atomic || !item.fields.completion_review || item.fields.completion_review.status === 'ready' || archivedFeedbackIds.has(item.id)) &&
       item.fields.user_id === conversation.fields.user_id &&
       item.fields.language_profile_id === conversation.fields.language_profile_id &&
       toDateKey(item.fields.ended_at || item.fields.started_at, timeZone) === date
@@ -740,9 +751,23 @@ async function saveDailyFeedback(
     created_at: existing?.fields.created_at ?? endedAt
   }, { nativeLanguageCode: readSessionLanguageSnapshot(conversation.fields, "en").nativeLanguageCode, conversationId: conversation.id });
 
-  return existing
+  if (!preloaded?.atomic) return existing
     ? client.updateRecord<DailyFeedbackFields>("dailyFeedbacks", existing.id, fields)
     : client.createRecord<DailyFeedbackFields>("dailyFeedbacks", fields);
+  try {
+    if (existing) {
+      const updated = await client.updateDailyFeedbackIfSnapshot<DailyFeedbackFields>(existing.id, existing.fields.content_language_snapshots, fields);
+      if (updated) return updated;
+    } else {
+      return await client.createRecord<DailyFeedbackFields>('dailyFeedbacks', fields);
+    }
+  } catch (error) {
+    if (!(error instanceof Error && 'status' in error && error.status === 409)) throw error;
+  }
+  if (attempt >= 3) throw new LearningStateError('O feedback está sendo atualizado. Tente novamente.', 503);
+  const scope = [{ field: 'user_id', value: conversation.fields.user_id }, { field: 'language_profile_id', value: conversation.fields.language_profile_id }];
+  const fresh = await client.listRecordsWhereAll<DailyFeedbackFields>('dailyFeedbacks', scope);
+  return saveDailyFeedback(conversation, corrections, words, summary, endedAt, { ...preloaded, feedbacks: fresh }, attempt + 1);
 }
 
 export function aggregateDailyFeedback(

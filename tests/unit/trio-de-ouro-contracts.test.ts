@@ -93,7 +93,8 @@ describe("Trio de Ouro: Loop de Conexão Transversal", () => {
 
   it("oferece atalho com huntWordIds no NewWordsTrainer após adotar palavras", () => {
     const trainer = read("components/NewWordsTrainer.tsx");
-    expect(trainer).toContain("/chat?huntWordIds=");
+    expect(trainer).toContain("/api/conversations/start");
+    expect(trainer).toContain("huntWordIds:");
   });
 
   it("reforça consolidação de memória no ResumoPracticeCta (efeito Zeigarnik)", () => {

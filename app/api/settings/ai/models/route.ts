@@ -7,6 +7,8 @@ export const dynamic = "force-dynamic";
 const FALLBACK_MODELS: Record<string, string[]> = {
   deepseek: ["deepseek-chat", "deepseek-reasoner"],
   deepinfra: [
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "tencent/Hy4.1-flash",
     "deepseek-ai/DeepSeek-V3",
     "deepseek-ai/DeepSeek-R1",
     "meta-llama/Llama-3.3-70B-Instruct",

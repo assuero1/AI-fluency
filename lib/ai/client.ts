@@ -79,7 +79,7 @@ function responseMetadata(body: ChatCompletionResponse) {
 
 export async function createChatCompletion(
   messages: AiMessage[],
-  options?: { temperature?: number; maxTokens?: number; timeoutMs?: number; operation?: string; responseFormat?: "json"; disableThinking?: boolean }
+  options?: { temperature?: number; maxTokens?: number; timeoutMs?: number; operation?: string; responseFormat?: "json"; disableThinking?: boolean; openRouterModel?: string; reasoningEffort?: "low" | "medium" }
 ) {
   const startedAt = performance.now();
   try {
@@ -106,7 +106,7 @@ export async function createChatCompletion(
 
 async function createCheckedCompletion(
   messages: AiMessage[],
-  options?: { temperature?: number; maxTokens?: number; timeoutMs?: number; operation?: string; responseFormat?: "json"; disableThinking?: boolean }
+  options?: { temperature?: number; maxTokens?: number; timeoutMs?: number; operation?: string; responseFormat?: "json"; disableThinking?: boolean; openRouterModel?: string; reasoningEffort?: "low" | "medium" }
 ) {
   const config = await getAiConfig();
 
@@ -119,11 +119,14 @@ async function createCheckedCompletion(
     const signal = requestSignal(timeoutMs);
     try {
       const body = await requestChatCompletion(config.baseUrl!, config.apiKey!, payload, signal);
-      if (config.provider === "openrouter") {
+      if (config.provider === "openrouter" || config.provider === "deepinfra") {
         console.info("[ai-request-result]", {
           operation: options?.operation ?? "chat-completion", provider: config.provider,
-          model: payload.model, openRouterRouting: payload.provider ?? config.openRouterRouting,
-          durationMs: Math.round(performance.now() - startedAt), ...responseMetadata(body)
+          model: payload.model,
+          ...(config.provider === "openrouter" ? { openRouterRouting: payload.provider ?? config.openRouterRouting } : {}),
+          durationMs: Math.round(performance.now() - startedAt),
+          tokensUsed: body?.usage?.total_tokens ?? null,
+          ...responseMetadata(body)
         });
       }
       return body;
@@ -144,7 +147,7 @@ async function createCheckedCompletion(
     }
   }
 
-  const checkSafety = options?.operation !== "healthcheck";
+  const checkSafety = options?.operation !== "healthcheck" && config.contentSafetyEnabled === true;
   // Let the tutor handle the learner's request and redirect it when needed.
   // Only model output is gated; input is never rejected by the classifier.
   async function checkGeneratedContent(content: string, tokensUsed: number) {
@@ -160,15 +163,16 @@ async function createCheckedCompletion(
   const params = providerParams(config, options?.disableThinking);
 
   const payload: ChatCompletionPayload = {
-    model: config.chatModel,
+    model: config.provider === "openrouter" ? options?.openRouterModel ?? config.chatModel : config.chatModel,
     messages: safeMessages,
     temperature: options?.temperature ?? config.temperature,
     max_tokens: options?.maxTokens ?? config.maxTokens,
     ...(options?.responseFormat === "json" ? { response_format: { type: "json_object" as const } } : {}),
-    ...params
+    ...params,
+    ...(config.provider === "openrouter" && options?.reasoningEffort ? {reasoning:{effort:options.reasoningEffort}} : {})
   };
 
-  if (config.provider === "openrouter" && config.openRouterFallbacks?.length) {
+  if (config.provider === "openrouter" && config.openRouterFallbacks?.length && !options?.openRouterModel) {
     const targets = [
       { model: config.chatModel, routing: config.openRouterRouting },
       ...config.openRouterFallbacks.map(target => ({
@@ -222,7 +226,7 @@ async function createCheckedCompletion(
     await checkGeneratedContent(retryContent, retryBody.usage?.total_tokens ?? 0);
     return {
       content: retryContent,
-      model: config.chatModel,
+      model: payload.model,
       provider: config.provider,
       tokensUsed: retryBody.usage?.total_tokens ?? 0,
       ...responseMetadata(retryBody)
@@ -232,7 +236,7 @@ async function createCheckedCompletion(
   await checkGeneratedContent(content, body.usage?.total_tokens ?? 0);
   return {
     content,
-    model: config.chatModel,
+    model: payload.model,
     provider: config.provider,
     tokensUsed: body.usage?.total_tokens ?? 0,
     ...responseMetadata(body)

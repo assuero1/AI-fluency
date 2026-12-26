@@ -2,13 +2,21 @@ import { LanguageProvider } from "@/components/LanguageProvider";
 import { getRequestUiLanguage } from "@/lib/i18n/request";
 import { interfaceLocaleFor } from "@talkito/contracts";
 import type { Metadata, Viewport } from "next";
-import { Nunito } from "next/font/google";
+import { Fredoka, Nunito } from "next/font/google";
 import "./globals.css";
 import { ButtonFeedback } from "@/components/ButtonFeedback";
 import { PwaRegistration } from "@/components/PwaRegistration";
 
+const fredoka = Fredoka({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-fredoka",
+  display: "swap"
+});
+
 const nunito = Nunito({
   subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
   variable: "--font-nunito",
   display: "swap"
 });
@@ -39,8 +47,8 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const language = await getRequestUiLanguage();
   return (
-    <html lang={interfaceLocaleFor(language.nativeLanguageCode)}>
-      <body className={nunito.variable}>
+    <html lang={interfaceLocaleFor(language.nativeLanguageCode)} className={`${fredoka.variable} ${nunito.variable}`}>
+      <body className={`${fredoka.variable} ${nunito.variable}`}>
         <LanguageProvider {...language}>
           {children}
           <ButtonFeedback />

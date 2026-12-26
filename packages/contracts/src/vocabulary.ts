@@ -1,6 +1,6 @@
 import type { NativeLanguageCode } from './languages';
 
-export type VocabularyChatMessage = { id: string; fields: { role: string; text: string } };
+export type VocabularyChatMessage = { id: string; fields: { role: string; text: string; channel?: string } };
 export type VocabularyChatCorrection = { fields: { message_id: string; original_text: string; corrected_text: string } };
 export type VocabularyDictionaryEntry = { id?: string; lemma: string; displayText: string; formsJson?: string };
 export type ConversationVocabularyInput = { language: string; nativeLanguageCode: NativeLanguageCode; messages: VocabularyChatMessage[]; corrections: VocabularyChatCorrection[]; words: VocabularyDictionaryEntry[] };
@@ -83,7 +83,8 @@ export function extractVocabularyOccurrences(
   messages: VocabularyChatMessage[],
   corrections: VocabularyChatCorrection[] = [],
   language = "",
-  _nativeLanguageCode?: NativeLanguageCode
+  _nativeLanguageCode?: NativeLanguageCode,
+  selectedSpellings?: ReadonlySet<string>
 ) {
   void _nativeLanguageCode; // Retained for callers; native-language words are no longer discarded.
   const incorrectByMessage = new Map<string, Map<string, number>>();
@@ -103,7 +104,7 @@ export function extractVocabularyOccurrences(
       : [...message.fields.text.matchAll(/\p{L}[\p{L}\p{M}]*(?:['’][\p{L}\p{M}]+)*/gu)].map(match => ({ text: match[0], start: match.index! }));
     for (const { text, start } of tokens) {
       const normalized = normalizeVocabularySpelling(text);
-      if (!normalized) continue;
+      if (!normalized || (selectedSpellings && !selectedSpellings.has(normalized))) continue;
       const occurrenceOrdinal = (ordinalByToken.get(normalized) ?? 0) + 1;
       ordinalByToken.set(normalized, occurrenceOrdinal);
       const incorrectCounts = incorrectByMessage.get(message.id);
@@ -138,6 +139,7 @@ export function extractVocabularyOccurrences(
         // unchanged words in the correction's sentence.
         for (const text of findChangedOriginalTokens(corrected, original)) {
           const normalized = normalizeVocabularySpelling(text);
+          if (selectedSpellings && !selectedSpellings.has(normalized)) continue;
           const occurrenceOrdinal = (ordinalByToken.get(normalized) ?? 0) + 1;
           ordinalByToken.set(normalized, occurrenceOrdinal);
           occurrences.push({ text, normalized, source: "user", messageId: message.id,

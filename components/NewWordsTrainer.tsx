@@ -9,6 +9,7 @@ import { AudioSpeedControl, useAudioRate } from "./AudioSpeedControl";
 import { preloadSpeechAudio } from "./voice-shared";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff } from "lucide-react";
 import {
@@ -26,18 +27,12 @@ import { createAudioPrefetchQueue, type AudioPrefetchQueue } from "@/lib/learnin
 import { compareFlashcardAnswer } from "@/lib/learning/flashcard-answer";
 import { playSound } from "@/lib/client/ui-sound";
 import { vibrate } from "@/lib/client/haptics";
-import { classifyWordRarity, type WordRarity } from "@/lib/learning/word-rarity";
+import { classifyWordRarity } from "@/lib/learning/word-rarity";
 import { AppShell } from "./AppShell";
 import { BackButton } from "./BackButton";
 import { LoadingScene } from "./LoadingScene";
 import { ModalDialog } from "./ModalDialog";
-import { TalkitoIcon, type TalkitoIconName } from "./TalkitoIcon";
-
-const RARITY_ICON_MAP: Record<WordRarity, TalkitoIconName> = {
-  essential: "badge-essential",
-  native_expression: "badge-native",
-  power_word: "badge-power"
-};
+import { TalkitoIcon } from "./TalkitoIcon";
 import { Pill } from "./Pill";
 import { SpiralSpinner } from "./SpiralSpinner";
 import { SessionCelebration } from "./SessionCelebration";
@@ -54,7 +49,7 @@ type ReadyNewWordsSession = Extract<ActiveNewWordsPractice, { preparing: false; 
 // Criação assíncrona: o POST devolve a sessão em "preparing" e o deck é gerado
 // em background; o GET é consultado em ritmo fixo até ficar pronto (40 tentativas
 // de 2,5s ≈ 100s cobrem a geração típica de 15–40s com folga).
-const POLL_INTERVAL_MS = 2500;
+const POLL_INTERVAL_MS = 1200;
 const MAX_POLL_ATTEMPTS = 40;
 
 // Auto-avanço: o julgamento fica visível 4s antes da próxima frase abrir
@@ -84,8 +79,10 @@ type NewWordsTrainerProps = { initialLanguageName?: string };
 
 export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: NewWordsTrainerProps) {
   const fetch = useLearningFetch();
+  const router = useRouter();
   const { t, nativeLanguageCode: accountNativeLanguageCode } = useUiLanguage();
-  const [size, setSize] = useState<number>(5);
+  const [size, setSize] = useState<number>(3);
+  const [startingChat, setStartingChat] = useState(false);
   const [nativeLanguageCode, setNativeLanguageCode] = useState<NativeLanguageCode>("pt-BR");
   const [sessionId, setSessionId] = useState("");
   const [completionId, setCompletionId] = useState("");
@@ -181,10 +178,17 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
         // "Começar" viraria 409 permanente, sem saída pela UI.
         // Sessão "preparing" (app fechado durante a geração) e "failed"
         // recente são ignoradas aqui: o fluxo delas começa no "Começar" (409 → GET).
-        if (response.ok && data.ok && active && !active.preparing && !active.failed) {
-          setResumable({ sessionId: active.sessionId, nextSentenceId: active.nextSentenceId, answeredCount: active.answeredCount, sentenceCount: active.sentences.length });
-          setLanguageCode(active.languageCode ?? "en");
-          setLanguageName(active.languageName ?? "idioma estudado");
+        if (response.ok && data.ok && active) {
+          if (active.preparing) {
+            setPreparing(true);
+            pollTimerRef.current = setTimeout(() => { pollTimerRef.current = null; void pollForDeck(active.sessionId, 1); }, POLL_INTERVAL_MS);
+          } else if (active.failed) {
+            setError(active.failedReason || t('wu.newWords.preparingError'));
+          } else {
+            setResumable({ sessionId: active.sessionId, nextSentenceId: active.nextSentenceId, answeredCount: active.answeredCount, sentenceCount: active.sentences.length });
+            setLanguageCode(active.languageCode ?? "en");
+            setLanguageName(active.languageName ?? "idioma estudado");
+          }
         }
       } catch { /* overview é best-effort */ }
     })();
@@ -510,43 +514,56 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
     <BackButton href="/palavras" label={t('wu.words.back')} />
     <section className="flashcard-result">
       <SessionCelebration eyebrow={t('wu.newWords.adopted', { count: result.wordCount })} score={result.score} />
-      <p className="subtitle"><TalkitoIcon name="lightning" size={14} className="inline-block" /> {t('wu.newWords.adoptionEnergy')}</p>
       {nativeLanguageCode !== accountNativeLanguageCode ? <p className="row-meta" role="status">{t('practice.originalLanguage', { language: t(`language.${nativeLanguageCode}`) })}</p> : null}
       <div className="flashcard-result-grid">
         <div><strong>{result.wordCount}</strong><span>{t('wu.newWords.newWords')}</span></div>
         <div><strong>{result.correctSentences}/{result.sentenceCount}</strong><span>{t('wu.newWords.correctSentences')}</span></div>
-        <div><strong>{result.newSensesAdded}</strong><span>{t('wu.newWords.newMeanings')}</span></div>
       </div>
       <section className="flashcard-result-details" aria-label={t('wu.newWords.learned')}>
-        {result.words.map((word) => {
-          const rarity = classifyWordRarity(word);
-          return (
-            <div key={word.wordId} className="word-adoption-item">
-              <div className="word-adoption-left">
-                <div className="word-adoption-header">
-                  <span className={rarity.badgeClass}>
-                    <TalkitoIcon name={RARITY_ICON_MAP[rarity.rarity]} size={14} className="inline-block mr-1" />
-                    {t(({ essential: 'wu.misc.rarityEssential', native_expression: 'wu.misc.rarityNative', power_word: 'wu.misc.rarityPower' } as const)[rarity.rarity])}
-                  </span>
-                  <strong>{word.lemma}</strong>
-                </div>
-                <span className="row-meta">{word.translation}</span>
-              </div>
-              <span className="word-adoption-energy" title={t('wu.newWords.energyHint')}>
-                <TalkitoIcon name="lightning" size={14} className="inline-block mr-1" /> 100%
-              </span>
+        {result.words.map((word) => (
+          <div key={word.wordId} className="word-adoption-item">
+            <div className="word-adoption-left">
+              <strong>{word.lemma}</strong>
+              <span className="row-meta">{word.translation}</span>
             </div>
-          );
-        })}
+          </div>
+        ))}
       </section>
       <button className="green-button full-button" onClick={() => { setResult(null); setSentences([]); setWords([]); setAnsweredIds(new Set()); setRevealPhase(false); setRevealedWordIds(new Set()); }} type="button"><TalkitoIcon name="sparkles" size={18} /> {t('wu.newWords.learnMore')}</button>
       <StartFlashcardsWithWords label={t('wu.newWords.reviewCards')} wordIds={result.words.map((word) => word.wordId)} />
-      <Link
-        href={`/chat?huntWordIds=${result.words.map((w) => w.wordId).join(",")}`}
+      <button
         className="outline-button full-button"
+        disabled={startingChat}
+        onClick={async () => {
+          setStartingChat(true);
+          setError("");
+          try {
+            const response = await fetch("/api/conversations/start", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mode: "review_words",
+                source: "new_words",
+                title: `Praticar: ${result.words.slice(0, 3).map((w) => w.lemma).join(", ")}`,
+                interactionMode: "conversation",
+                targetUserMessageCount: 0,
+                huntWordIds: result.words.map((w) => w.wordId),
+                vocabularyModel: "surface-v1",
+                vocabularyPolicy: "hunt-words-only-v1"
+              })
+            });
+            const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; redirectTo?: string } | null;
+            if (!response.ok || !data?.ok || !data.redirectTo) throw new Error(data?.error ?? t("home.startFailed"));
+            router.push(data.redirectTo);
+          } catch (chatError) {
+            setError(chatError instanceof Error ? chatError.message : t("home.startFailed"));
+            setStartingChat(false);
+          }
+        }}
+        type="button"
       >
-        <TalkitoIcon name="listening-bubble" size={18} /> {t('wu.newWords.testInChat', { count: result.wordCount })}
-      </Link>
+        {startingChat ? <SpiralSpinner label={t('wu.setup.preparing')} size={20} /> : <TalkitoIcon name="listening-bubble" size={18} />} {t('wu.newWords.testInChat', { count: result.wordCount })}
+      </button>
       <Link className="outline-button full-button" href="/palavras">{t('wu.words.back')}</Link>
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </section>
@@ -602,9 +619,29 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
               {t('wu.newWords.startPractice')}
             </button>
           ) : (
-            <p className="row-meta text-center">
-              {t('wu.newWords.revealAll')}
-            </p>
+            <div className="choice-list">
+              <p className="row-meta text-center">
+                {t('wu.newWords.revealAll')}
+              </p>
+              <button
+                className="outline-button full-button"
+                onClick={() => setRevealedWordIds(new Set(words.map((w) => w.wordId)))}
+                type="button"
+              >
+                Revelar todas
+              </button>
+              <button
+                className="green-button full-button"
+                onClick={() => {
+                  setRevealPhase(false);
+                  const first = sentences[0];
+                  if (first) setCurrent(first);
+                }}
+                type="button"
+              >
+                Ir direto para a prática
+              </button>
+            </div>
           )}
         </section>
       </div>,
@@ -662,6 +699,7 @@ export function NewWordsTrainer({ initialLanguageName = "idioma estudado" }: New
         <div><span>{t('practice.expectedTranslation')}</span><strong>{judgment.correctedTranslation}</strong></div>
         <div><span>{t('practice.yourTranslationLabel')}</span><strong>{input}</strong></div>
         <p className={`answer-match ${judgment.verdict === "correct" ? "exact" : judgment.verdict === "acceptable" ? "acceptable" : judgment.verdict}`}>{t(({ correct: 'practice.correct', acceptable: 'practice.acceptable', minor_error: 'practice.minorError', incorrect: 'practice.incorrect' } as const)[judgment.verdict])}</p>
+        {judgment.feedback ? <p className="card-copy mt-2">{judgment.feedback}</p> : null}
         {judgment.newSenseTranslation ? <p className="speech-status">{senseCreated ? t('practice.senseAdded', { meaning: judgment.newSenseTranslation }) : t('practice.senseExisting')}</p> : null}
         <button aria-label={t('practice.nextSentence')} className="auto-advance" onClick={advanceNow} type="button">
           <span className="auto-advance-bar" />

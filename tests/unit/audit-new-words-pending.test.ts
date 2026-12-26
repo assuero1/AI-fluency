@@ -231,32 +231,20 @@ vi.mock("../../lib/learning/meaning-verification", async () => {
 });
 
 describe("audit new sense conflict", () => {
-  it("AUD-013: a uniqueness loser does not report a newly created sense", async () => {
+  it("AUD-013: simplified judge does not auto-expand extra word senses during translation grading", async () => {
     client.reset();
     seedCompletedSession();
     client.records.delete("flashcardAttempts-1");
     client.records.delete("flashcardAttempts-2");
     Object.assign(client.records.get("flashcards-1")!.fields, { target_word_id: "words-1", target_sense_id: "wordSenses-1" });
-    createChatCompletion.mockResolvedValue({ content: JSON.stringify({ verdict: "acceptable", feedback: "Também está certo.", corrected_translation: "Eu como pão francês", new_sense_translation: "pão francês", sense_status: "new_sense", matchedSenseId: null }) });
-    const { TeableRequestError } = await import("../../lib/supabase/client");
-    const originalCreate = client.createRecord.bind(client);
-    const spy = vi.spyOn(client, "createRecord").mockImplementation(async (table, fields) => {
-      if (table === "wordSenses") {
-        client.seed(table, "wordSenses-race-winner", { ...fields });
-        throw new TeableRequestError("conflict");
-      }
-      return originalCreate(table, fields);
-    });
-    try {
-      const { judgeNewWordsAttempt } = await import("../../lib/learning/new-words");
-      const result = await judgeNewWordsAttempt({ sessionId: "practiceSessions-1", sentenceId: "flashcards-1", clientAttemptId: "audit-sense-conflict", userTranslation: "eu como pão francês", responseTimeMs: 1000 });
-      expect(client.byTable("wordSenses").filter(row => row.fields.translation === "pão francês")).toHaveLength(1);
-      expect(result.judgment.newSenseTranslation).toBe("pão francês");
-      expect(result.senseCreated).toBe(false);
-      const attempt = client.byTable("flashcardAttempts")[0];
-      expect(JSON.parse(String(attempt.fields.judgment_json))._senseCreated).toBe(false);
-      expect(events.filter(event => event.name === "new_words_sense_expanded")).toHaveLength(0);
-    } finally { spy.mockRestore(); }
+    createChatCompletion.mockResolvedValue({ content: JSON.stringify({ verdict: "acceptable", feedback: "Também está certo.", corrected_translation: "Eu como pão francês" }) });
+    const { judgeNewWordsAttempt } = await import("../../lib/learning/new-words");
+    const result = await judgeNewWordsAttempt({ sessionId: "practiceSessions-1", sentenceId: "flashcards-1", clientAttemptId: "audit-sense-conflict", userTranslation: "eu como pão francês", responseTimeMs: 1000 });
+    expect(result.judgment.verdict).toBe("acceptable");
+    expect(result.senseCreated).toBe(false);
+    const attempt = client.byTable("flashcardAttempts")[0];
+    expect(JSON.parse(String(attempt.fields.judgment_json))._senseCreated).toBe(false);
+    expect(events.filter(event => event.name === "new_words_sense_expanded")).toHaveLength(0);
   });
 });
 

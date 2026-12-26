@@ -30,6 +30,7 @@ export type TalkitoIconName =
   | "user-round"
   | "users"
   | "sparkles"
+  | "home"
   // 2D Cel-shaded Vector Action & Utility Icons (Inline SVG)
   | "chevron-left"
   | "chevron-right"
@@ -91,7 +92,8 @@ const PNG_ICONS = new Set<string>([
   "bot-chameleon",
   "user-round",
   "users",
-  "sparkles"
+  "sparkles",
+  "home"
 ]);
 
 export interface TalkitoIconProps extends React.HTMLAttributes<HTMLElement> {
@@ -131,7 +133,7 @@ export function TalkitoIcon({
           ...style,
         }}
         className={`talkito-icon ${className}`.trim()}
-        loading="lazy"
+        loading="eager"
         decoding="async"
         {...(rest as React.ImgHTMLAttributes<HTMLImageElement>)}
       />

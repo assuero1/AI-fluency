@@ -10,8 +10,8 @@ vi.mock('@/lib/api/responses', () => ({
   handleApiError: () => Response.json({ ok: false }, { status: 503 })
 }));
 import { POST } from '@/app/api/conversations/[conversationId]/end/route';
-const send = (model: string = 'surface-v1') => POST(new Request('https://test/api/end', {
-  method: 'POST', body: JSON.stringify({ vocabularyModel: model })
+const send = (model: string = 'surface-v1', completionMode: string = 'legacy') => POST(new Request('https://test/api/end', {
+  method: 'POST', body: JSON.stringify({ vocabularyModel: model, completionMode })
 }), { params: Promise.resolve({ conversationId: 'synthetic' }) });
 
 beforeEach(() => {

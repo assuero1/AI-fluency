@@ -42,8 +42,8 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
     expect(createChatCompletion).toHaveBeenCalledTimes(2);
     const secondUser = userContent(1);
     expect(secondUser).toContain("Palavras-alvo (com quantas frases faltam)");
-    expect(secondUser).toContain('{"lemma":"bread","faltam":5}');
-    expect(secondUser).toContain('{"lemma":"milk","faltam":6}');
+    expect(secondUser).toContain('{"lemma":"bread","faltam":2}');
+    expect(secondUser).toContain('{"lemma":"milk","faltam":3}');
     expect(result.sentencesByWord.get("w1")).toHaveLength(1);
     expect(result.sentencesByWord.get("w2")).toHaveLength(1);
     expect(result.droppedWordIds).toEqual([]);
@@ -54,20 +54,13 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
       .mockResolvedValueOnce({ content: JSON.stringify({ sentences: [
         sentence("the sun is bright", "sun"),
         sentence("the sun is warm", "sun"),
-        sentence("the sun is high", "sun"),
         sentence("the moon is white", "moon"),
         sentence("the moon is round", "moon"),
-        sentence("the moon is pale", "moon"),
-        sentence("the moon is big", "moon"),
-        sentence("the moon is near", "moon"),
-        sentence("the moon is soft", "moon")
+        sentence("the moon is pale", "moon")
       ] }) })
       .mockResolvedValueOnce({ content: JSON.stringify({ sentences: [
         sentence("the sun is golden", "sun"),
-        sentence("the sun is hot", "sun"),
-        sentence("the sun is quiet", "sun"),
-        sentence("the sun is huge", "sun"),
-        sentence("the sun is old", "sun")
+        sentence("the sun is hot", "sun")
       ] }) });
     const result = await generateSentencesForWords(
       [{ id: "w1", lemma: "sun" }, { id: "w2", lemma: "moon" }],
@@ -76,16 +69,15 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
     expect(createChatCompletion).toHaveBeenCalledTimes(2);
     const secondUser = userContent(1);
     expect(secondUser).toContain("Palavras-alvo (com quantas frases faltam)");
-    expect(secondUser).toContain('{"lemma":"sun","faltam":3}');
+    expect(secondUser).toContain('{"lemma":"sun","faltam":1}');
     expect(secondUser).not.toContain("moon");
     expect(systemContent(1)).toContain("Crie para cada palavra exatamente o número de frases indicado");
-    expect(systemContent(0)).toContain(`crie exatamente 6 frases`);
+    expect(systemContent(0)).toContain(`crie exatamente 3 frases`);
     expect(userContent(0)).not.toContain("faltam");
     expect(result.sentencesByWord.get("w1")?.map((item) => item.text)).toEqual([
-      "the sun is bright", "the sun is warm", "the sun is high",
-      "the sun is golden", "the sun is hot", "the sun is quiet"
+      "the sun is bright", "the sun is warm", "the sun is golden"
     ]);
-    expect(result.sentencesByWord.get("w2")).toHaveLength(6);
+    expect(result.sentencesByWord.get("w2")).toHaveLength(3);
     expect(result.droppedWordIds).toEqual([]);
   });
 
@@ -95,9 +87,6 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
         sentence("the sun is bright", "sun"),
         sentence("the sun is warm", "sun"),
         sentence("the sun is high", "sun"),
-        sentence("the sun is white", "sun"),
-        sentence("the sun is round", "sun"),
-        sentence("the sun is pale", "sun"),
         sentence("resposta lixo demais aqui fora", "moon")
       ] }) })
       .mockResolvedValueOnce({ content: JSON.stringify({ sentences: [
@@ -109,7 +98,7 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
     );
     expect(createChatCompletion).toHaveBeenCalledTimes(2);
     expect(userContent(1)).not.toContain("sun");
-    expect(result.sentencesByWord.get("w1")).toHaveLength(6);
+    expect(result.sentencesByWord.get("w1")).toHaveLength(3);
     expect(result.sentencesByWord.get("w2") ?? []).toHaveLength(0);
     expect(result.droppedWordIds).toEqual(["w2"]);
   });
@@ -118,22 +107,18 @@ describe("generateSentencesForWords (geração por rodadas)", () => {
     createChatCompletion
       .mockResolvedValueOnce({ content: JSON.stringify({ sentences: [
         sentence("the sun is bright", "sun"),
-        sentence("the sun is warm", "sun"),
-        sentence("the sun is high", "sun")
+        sentence("the sun is warm", "sun")
       ] }) })
       .mockResolvedValueOnce({ content: JSON.stringify({ sentences: [
         sentence("the sun is bright", "sun"),
         sentence("the sun is golden", "sun"),
-        sentence("the sun is hot", "sun"),
-        sentence("the sun is quiet", "sun"),
-        sentence("the sun is huge", "sun")
+        sentence("the sun is hot", "sun")
       ] }) });
     const result = await generateSentencesForWords([{ id: "w1", lemma: "sun" }], KNOWN, "Inglês", "B1");
     expect(createChatCompletion).toHaveBeenCalledTimes(2);
     const texts = result.sentencesByWord.get("w1")?.map((item) => item.text) ?? [];
     expect(texts).toEqual([
-      "the sun is bright", "the sun is warm", "the sun is high",
-      "the sun is golden", "the sun is hot", "the sun is quiet"
+      "the sun is bright", "the sun is warm", "the sun is golden"
     ]);
     expect(new Set(texts).size).toBe(texts.length);
   });

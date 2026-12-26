@@ -328,7 +328,7 @@ export class SupabaseTeableClient {
   async listRecordsWhereAll<TFields extends Record<string, unknown> = Record<string, unknown>>(
     tableKey: TeableTableKey,
     filters: Array<{ field: string; value: string }>,
-    options?: { statusIn?: string[]; orderBy?: string; ascending?: boolean; limit?: number; columns?: string }
+    options?: { statusIn?: string[]; orderBy?: string; ascending?: boolean; limit?: number; columns?: string; idIn?: string[] }
   ) {
     const meta = tableMeta(tableKey);
     const db = await this.db();
@@ -340,6 +340,7 @@ export class SupabaseTeableClient {
           .order(options?.orderBy ?? "id", { ascending: options?.ascending ?? true })
           .range(from, from + pageSize - 1);
         if (options?.statusIn?.length) query = query.in("status", options.statusIn);
+        if (options?.idIn) query = query.in("id", options.idIn);
         for (const { field, value } of filters) {
           if (value === "") {
             query = query.is(field, null);
@@ -355,6 +356,17 @@ export class SupabaseTeableClient {
       records.push(...page.map((row) => this.toRecord<TFields>(meta, row)));
       if (page.length < pageSize || (options?.limit && records.length >= options.limit)) return records;
     }
+  }
+
+  /** Compare-and-set prevents concurrent assessments overwriting the daily archive. */
+  async updateDailyFeedbackIfSnapshot<TFields extends Record<string, unknown>>(recordId: string, previousSnapshot: string | undefined, fields: Record<string, unknown>) {
+    const db = await this.db();
+    const meta = tableMeta('dailyFeedbacks');
+    let query = db.from(meta.tableName).update(this.toRow(meta, fields)).eq('id', recordId);
+    query = previousSnapshot ? query.eq('content_language_snapshots', previousSnapshot) : query.is('content_language_snapshots', null);
+    const result = await query.select('*').maybeSingle();
+    const row = this.unwrap<Record<string, unknown> | null>(result, 'updateDailyFeedbackIfSnapshot');
+    return row ? this.toRecord<TFields>(meta, row) : null;
   }
 
   async getRecord<TFields extends Record<string, unknown> = Record<string, unknown>>(tableKey: TeableTableKey, recordId: string) {

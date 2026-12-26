@@ -1,11 +1,10 @@
-import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
 import { ChatConversation } from "@/components/ChatConversation";
-import { EmptyState } from "@/components/EmptyState";
+import { ChatStartPageClient } from "@/components/ChatStartPageClient";
 import { getConversationWithTutorStart } from "@/lib/learning/conversations";
+import { getHomeData } from "@/lib/learning/home";
 import { getLearningGate } from "@/lib/learning/access";
 import { redirect } from "next/navigation";
-import { getServerUi } from "@/components/server-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +15,6 @@ type ChatPageProps = {
 };
 
 export default async function ChatPage({ searchParams }: ChatPageProps) {
-  const { t } = await getServerUi();
   const params = await searchParams;
   const gate = await getLearningGate();
   if (gate.gate === "login") redirect("/login");
@@ -25,19 +23,13 @@ export default async function ChatPage({ searchParams }: ChatPageProps) {
   const context = await getConversationWithTutorStart(params?.conversationId);
 
   if (!context) {
+    const home = await getHomeData();
     return (
-      <AppShell activeNav="chat" section="chat">
-        <section className="section">
-          <EmptyState
-            talkitoIcon="listening-bubble"
-            title={t('wu.chat.noActive')}
-            description={t('wu.chat.noActiveHint')}
-          >
-            <Link className="green-button" href="/">
-              {t('wu.summary.chooseTopic')}
-            </Link>
-          </EmptyState>
-        </section>
+      <AppShell activeNav="chat" section="chat" streak={home.practice.streak}>
+        <ChatStartPageClient
+          availablePracticeWords={home.words.availablePracticeWords ?? 0}
+          suggestions={home.suggestions}
+        />
       </AppShell>
     );
   }

@@ -13,7 +13,7 @@ describe("word senses UI contracts", () => {
     expect(page).toContain("wordId={word.id}");
   });
 
-  it("lists every sense with state pill, streak/lapses and example in a server component", () => {
+  it("lists every sense with state pill and example in a simplified server component", () => {
     const section = read("components/WordSensesSection.tsx");
     expect(section).not.toContain('"use client"');
     expect(section).toContain("wu.words.senses");
@@ -21,11 +21,9 @@ describe("word senses UI contracts", () => {
     expect(section).toContain("<Pill");
     expect(section).toContain("sense.needsReview");
     expect(section).toContain("sense.reviewState");
-    expect(section).toContain("sense.reviewStreak");
-    expect(section).toContain("sense.lapseCount");
     expect(section).toContain("sense.exampleSentence");
     expect(section).toContain("sense.isPrimary");
-    expect(section).toContain("<AddSenseForm");
+    expect(section).not.toContain("<AddSenseForm");
   });
 
   it("keeps an accessible add-sense form as a client component posting to the senses route", () => {

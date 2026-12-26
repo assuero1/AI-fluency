@@ -199,136 +199,119 @@ export function ProfilePreferences({ initial }: ProfilePreferencesProps) {
 
   return (
     <>
-      <section className="section profile-form">
-        <div className="choice-card">
-          <IconBubble talkitoIcon="user-round" />
-          <div className="row-copy">
-            <label className="field-label" htmlFor="profile-name">
-              {t('wu.profile.name')}
-              {nameStatus === "saving" ? <span className="row-meta"> · {t('wu.profile.saving')}</span> : null}
-              {nameStatus === "saved" ? <span className="row-meta"> · {t('wu.profile.saved')}</span> : null}
-            </label>
-            <input
-              autoComplete="name"
-              id="profile-name"
-              className="field-input"
-              maxLength={80}
-              onBlur={handleNameBlur}
-              onChange={(event) => handleNameChange(event.target.value)}
-              placeholder={t('wu.profile.yourName')}
-              value={name}
-            />
-            <div className="row-meta">
-              {activeLanguage?.languageName ?? t('wu.profile.language')} · {activeLanguage?.level ?? t('wu.profile.level')}
+      <div className="profile-two-col">
+        <div className="profile-col">
+          <section className="section profile-form">
+            <h2 className="section-title">Aprendizado</h2>
+            <div className="choice-card">
+              <IconBubble talkitoIcon="user-round" />
+              <div className="row-copy">
+                <label className="field-label" htmlFor="profile-name">
+                  {t('wu.profile.name')}
+                  {nameStatus === "saving" ? <span className="row-meta"> · {t('wu.profile.saving')}</span> : null}
+                  {nameStatus === "saved" ? <span className="row-meta"> · {t('wu.profile.saved')}</span> : null}
+                </label>
+                <input
+                  autoComplete="name"
+                  id="profile-name"
+                  className="field-input"
+                  maxLength={80}
+                  onBlur={handleNameBlur}
+                  onChange={(event) => handleNameChange(event.target.value)}
+                  placeholder={t('wu.profile.yourName')}
+                  value={name}
+                />
+                <div className="row-meta">
+                  {activeLanguage?.languageName ?? t('wu.profile.language')} · {activeLanguage?.level ?? t('wu.profile.level')}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-        {initial.languageProfiles.length > 0 ? (
-          <label className="profile-select-row">
-            <span>{t('wu.profile.activeLanguage')}</span>
-            <select disabled={pending === "language"} onChange={(event) => void saveActiveLanguage(event.target.value)} value={activeLanguageId}>
-              {initial.languageProfiles.map((profile) => (
-                <option key={profile.id} value={profile.id}>{profile.languageName} · {profile.level}</option>
+            {initial.languageProfiles.length > 0 ? (
+              <label className="profile-select-row">
+                <span>{t('wu.profile.activeLanguage')}</span>
+                <select disabled={pending === "language"} onChange={(event) => void saveActiveLanguage(event.target.value)} value={activeLanguageId}>
+                  {initial.languageProfiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>{profile.languageName} · {profile.level}</option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </section>
+
+          {initial.activeProfile ? (
+            <section className="section">
+              <h2 className="section-title">{t('onboarding.levelPrompt')}</h2>
+              <LevelPills level={preferences.level} onChange={(option) => savePreference({ level: option })} />
+            </section>
+          ) : null}
+
+          <section className="section">
+            <h2 className="section-title">{t('wu.profile.dailyGoal')}</h2>
+            <div className="settings-list options-row">
+              {dailyGoalOptions.map((option) => (
+                <button
+                  className={preferences.dailyGoalMinutes === option ? "settings-option active" : "settings-option"}
+                  disabled={pending === "preferences"}
+                  key={option}
+                  onClick={() => savePreference({ dailyGoalMinutes: option })}
+                  type="button"
+                >
+                  {option} min
+                </button>
               ))}
-            </select>
-          </label>
-        ) : null}
-      </section>
+            </div>
+            <p className="row-meta">{t('wu.profile.dailyGoalHint')}</p>
+          </section>
 
-      {initial.activeProfile ? (
-        <section className="section">
-          <h2 className="section-title">{t('onboarding.levelPrompt')}</h2>
-          <LevelPills level={preferences.level} onChange={(option) => savePreference({ level: option })} />
-        </section>
-      ) : null}
-
-      <section className="section">
-        <h2 className="section-title">{t('wu.profile.dailyGoal')}</h2>
-        <div className="settings-list options-row">
-          {dailyGoalOptions.map((option) => (
-            <button
-              className={preferences.dailyGoalMinutes === option ? "settings-option active" : "settings-option"}
-              disabled={pending === "preferences"}
-              key={option}
-              onClick={() => savePreference({ dailyGoalMinutes: option })}
-              type="button"
-            >
-              {option} min
-            </button>
-          ))}
+          <section className="section">
+            <h2 className="section-title">{t('wu.profile.corrections')}</h2>
+            <div className="settings-list">
+              {correctionOptions.map((option) => (
+                <button
+                  className={preferences.correctionStyle === option.value ? "choice-card active" : "choice-card"}
+                  aria-pressed={preferences.correctionStyle === option.value}
+                  disabled={pending === "preferences"}
+                  key={option.value}
+                  onClick={() => savePreference({ correctionStyle: option.value })}
+                  type="button"
+                >
+                  {preferences.correctionStyle === option.value ? <Check aria-hidden="true" size={16} /> : <span aria-hidden="true" className="choice-placeholder" />}
+                  <span className="row-copy">
+                    <span className="row-title">{t(option.label)}</span>
+                    <span className="row-meta">{t(option.meta)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
         </div>
-        <p className="row-meta">{t('wu.profile.dailyGoalHint')}</p>
-      </section>
 
-      <section className="section">
-        <h2 className="section-title">{t('wu.profile.reminder')}</h2>
-        <label className="profile-select-row">
-          <span>{t('wu.profile.reminderTime')}</span>
-          <select
-            disabled={pending === "preferences"}
-            onChange={(event) => savePreference({ reminderHour: event.target.value === "" ? null : Number(event.target.value) })}
-            value={preferences.reminderHour ?? ""}
-          >
-            <option value="">{t('wu.profile.disabled')}</option>
-            {Array.from({ length: 24 }, (_, hour) => (
-              <option key={hour} value={hour}>{String(hour).padStart(2, "0")}:00</option>
-            ))}
-          </select>
-        </label>
-        <p className="row-meta">{t('wu.profile.reminderHint')}</p>
-      </section>
+        <div className="profile-col">
+          <section className="section">
+            <h2 className="section-title">{t('wu.profile.audioLearning')}</h2>
+            <div className="settings-card">
+              <ToggleRow checked={preferences.transcriptEnabled} label={t('preferences.transcript')} onChange={(checked) => savePreference({ transcriptEnabled: checked })} />
+              <ToggleRow checked={preferences.calendarMemoryEnabled} label={t('wu.profile.calendarMemory')} onChange={(checked) => savePreference({ calendarMemoryEnabled: checked })} />
+              <ToggleRow checked={soundEnabled} label={t('wu.profile.appSounds')} onChange={handleSoundEnabledChange} />
+              <ToggleRow checked={hapticsEnabled} label={t('wu.profile.vibration')} onChange={handleHapticsEnabledChange} />
+            </div>
+          </section>
 
-      <section className="section">
-        <h2 className="section-title">{t('wu.profile.corrections')}</h2>
-        <div className="settings-list">
-          {correctionOptions.map((option) => (
-            <button
-              className={preferences.correctionStyle === option.value ? "choice-card active" : "choice-card"}
-              aria-pressed={preferences.correctionStyle === option.value}
-              disabled={pending === "preferences"}
-              key={option.value}
-              onClick={() => savePreference({ correctionStyle: option.value })}
-              type="button"
-            >
-              {preferences.correctionStyle === option.value ? <Check aria-hidden="true" size={16} /> : <span aria-hidden="true" className="choice-placeholder" />}
-              <span className="row-copy">
-                <span className="row-title">{t(option.label)}</span>
-                <span className="row-meta">{t(option.meta)}</span>
-              </span>
-            </button>
-          ))}
+          <section className="section">
+            <h2 className="section-title">{t('wu.profile.yourData')}</h2>
+            <div className="settings-list">
+              <a className="settings-row" href="/api/export">
+                <span className="selector-item"><Download aria-hidden="true" size={20} /> {t('wu.profile.export')}</span>
+                <span className="link-action">JSON</span>
+              </a>
+              <button className="settings-row destructive-row" disabled={pending === "delete-challenge"} onClick={openDeleteConfirmation} type="button">
+                <span className="selector-item"><Trash2 aria-hidden="true" size={20} /> {t('wu.profile.clearHistory')}</span>
+                {pending === "delete-challenge" ? <Loader2 aria-hidden="true" className="animate-spin" size={20} /> : <ShieldAlert aria-hidden="true" size={20} />}
+              </button>
+            </div>
+          </section>
         </div>
-      </section>
-
-      <section className="section">
-        <h2 className="section-title">{t('wu.profile.audioLearning')}</h2>
-        <div className="settings-card">
-          <ToggleRow checked={preferences.transcriptEnabled} label={t('preferences.transcript')} onChange={(checked) => savePreference({ transcriptEnabled: checked })} />
-          <ToggleRow checked={preferences.calendarMemoryEnabled} label={t('wu.profile.calendarMemory')} onChange={(checked) => savePreference({ calendarMemoryEnabled: checked })} />
-        </div>
-      </section>
-
-      <section className="section">
-        <h2 className="section-title">{t('wu.profile.soundVibration')}</h2>
-        <div className="settings-card">
-          <ToggleRow checked={soundEnabled} label={t('wu.profile.appSounds')} onChange={handleSoundEnabledChange} />
-          <ToggleRow checked={hapticsEnabled} label={t('wu.profile.vibration')} onChange={handleHapticsEnabledChange} />
-        </div>
-      </section>
-
-      <section className="section">
-        <h2 className="section-title">{t('wu.profile.yourData')}</h2>
-        <div className="settings-list">
-          <a className="settings-row" href="/api/export">
-            <span className="selector-item"><Download aria-hidden="true" size={20} /> {t('wu.profile.export')}</span>
-            <span className="link-action">JSON</span>
-          </a>
-          <button className="settings-row destructive-row" disabled={pending === "delete-challenge"} onClick={openDeleteConfirmation} type="button">
-            <span className="selector-item"><Trash2 aria-hidden="true" size={20} /> {t('wu.profile.clearHistory')}</span>
-            {pending === "delete-challenge" ? <Loader2 aria-hidden="true" className="animate-spin" size={20} /> : <ShieldAlert aria-hidden="true" size={20} />}
-          </button>
-        </div>
-      </section>
+      </div>
 
       {notice ? <div aria-live="polite" className="inline-notice" role="status">{notice}</div> : null}
       {error ? <div className="inline-error" role="alert">{error}</div> : null}

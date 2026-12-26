@@ -22,7 +22,7 @@ export function IconBubble({
   return (
     <span className={`icon-circle ${toneClass[tone]}`}>
       {talkitoIcon ? (
-        <TalkitoIcon name={talkitoIcon} size={28} />
+        <TalkitoIcon name={talkitoIcon} size={32} />
       ) : Icon ? (
         <Icon aria-hidden="true" size={28} strokeWidth={2.1} />
       ) : null}

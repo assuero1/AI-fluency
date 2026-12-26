@@ -14,10 +14,11 @@ export type DailyTrailStatus = {
 
 type DailyTrailCardProps = {
   trail?: DailyTrailStatus;
+  reviewQueueCount?: number;
   onStartConversation: () => void;
 };
 
-export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardProps) {
+export function DailyTrailCard({ trail, reviewQueueCount = 0, onStartConversation }: DailyTrailCardProps) {
   const { t } = useUiLanguage();
   const newWordsDone = Boolean(trail?.newWordsDone);
   const conversationDone = Boolean(trail?.conversationDone);
@@ -63,7 +64,7 @@ export function DailyTrailCard({ trail, onStartConversation }: DailyTrailCardPro
       id: "review",
       stepNumber: 3,
       title: t("home.trailReview"),
-      hint: t("home.combos"),
+      hint: reviewQueueCount > 0 ? `${reviewQueueCount} ${reviewQueueCount === 1 ? "card pronto" : "cards prontos"} hoje` : t("home.combos"),
       talkitoIcon: "brain",
       tone: "brand",
       done: reviewDone,

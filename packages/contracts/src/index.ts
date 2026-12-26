@@ -20,3 +20,4 @@ export * from './vocabulary';
 export * from './chat-vocabulary-plan';
 
 export * from './vocabulary-curriculum';
+export * from './chat-completion';

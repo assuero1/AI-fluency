@@ -1,4 +1,16 @@
 export const messages = {
+  "ml.summary.finishing": "Finalizando tu práctica…",
+  "ml.summary.savingPractice": "Guardando la conversación y los refuerzos de las palabras propuestas.",
+  "ml.summary.teacherFeedback": "Evaluación del profesor",
+  "ml.summary.assessmentPending": "Preparando tu evaluación…",
+  "ml.summary.assessmentUnavailable": "Evaluación no disponible. Tu práctica y tus refuerzos se guardaron.",
+  "ml.summary.retryAssessment": "Volver a intentar la evaluación",
+  "ml.summary.practiceSaved": "{minutes} min · Práctica guardada",
+  "ml.summary.huntNextStep": "Tu siguiente paso",
+  "ml.summary.huntHeading": "Palabras reforzadas",
+  "ml.summary.huntDescription": "Las palabras elegidas antes de la conversación se refuerzan al usarlas correctamente.",
+  "ml.summary.huntEmpty": "No se reforzaron palabras elegidas en esta conversación.",
+
   "ml.detail.generalChatUses": "Práctica general en el chat: {count} usos sin distinguir significados.",
   "ml.summary.hybridHeading": "Guarda palabras nuevas",
   "ml.summary.practicedWords": "Palabras practicadas en esta conversación",

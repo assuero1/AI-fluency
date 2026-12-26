@@ -1,9 +1,9 @@
 import { newSpellingCredit } from './new-word-metrics';
-import { normalizeVocabularySpelling, rankVocabularyLearningTargets, vocabularyCurriculumStage, type LearningTarget } from '@talkito/contracts';
+import { rankVocabularyLearningTargets, vocabularyCurriculumStage, type LearningTarget } from '@talkito/contracts';
 import { resolveCorrectionExplanation } from './correction-explanation';
 import { translateText } from './translation';
 import { validateSenseMatch } from "./sense-identity-match";
-import { verifyVocabularyMeanings, assertVerifiedMeanings } from "./meaning-verification";
+import { verifyVocabularyMeanings } from "./meaning-verification";
 import { assertNewLanguageContentCapability } from './language-context';
 import type { NativeLanguageCode } from '@talkito/contracts';
 import { getLanguageRequest, resolveLanguageContext, sessionCreationFields, assertRequestSessionCompatibility, readSessionLanguageSnapshot, pedagogicalLanguageName } from './language-context';
@@ -12,7 +12,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { createChatCompletion } from "@/lib/ai/client";
 import { warmCachedSpeech } from "@/lib/kokoro/cache";
-import { getTeableClient, TeableRecord, TeableRequestError, type NewWordsInventoryItem } from "@/lib/supabase/client";
+import { getTeableClient, TeableRecord, TeableRequestError } from "@/lib/supabase/client";
 import { LearningStateError } from "./access";
 import { WordFields, WordSenseFields } from "./conversations";
 import { toDateKey } from "./feedback";
@@ -23,7 +23,7 @@ import { XP_AMOUNTS } from "./xp";
 import { buildDailyQuests, collectQuestInputs } from "./quests";
 import { getDailyNewCardsQuota } from "./profile";
 import { canonicalVocabularyKey, normalizeVocabularyToken } from "./vocabulary-selection";
-import { canonicalSenseKey, canonicalSurfaceSenseKey, createWordSense, createWordSenseWithOutcome, listSensesByWordIds, matchesCanonicalSenseKey, nextSenseOrderFromList, updateWordSense } from "./word-senses";
+import { canonicalSenseKey, createWordSense, listSensesByWordIds, nextSenseOrderFromList, updateWordSense } from "./word-senses";
 import { type FlashcardAttemptFields, type FlashcardFields, type PracticeSessionFields } from "./flashcards";
 import { compareFlashcardAnswer, normalizeFlashcardAnswer } from "./flashcard-answer";
 import { inferRecallRating } from "./flashcard-queue";
@@ -38,7 +38,7 @@ import {
   type NewWordsSentence,
   type NewWordsSessionResult
 } from "./new-words-contracts";
-import { feedbackFallback, fallbackJudgment, mapVerdictToMatch, sanitizeJudgment, validateGeneratedSentences, validateProposedWords, type ExistingBankWord, type GeneratedSentence } from "./new-words-validation";
+import { feedbackFallback, fallbackJudgment, mapVerdictToMatch, sanitizeJudgment, validateGeneratedSentences, validateNewWordsBundle, validateProposedWords, type BundledNewWord, type ExistingBankWord, type GeneratedSentence } from "./new-words-validation";
 
 export type { FlashcardFields, PracticeSessionFields };
 
@@ -180,7 +180,6 @@ function proposedLemmasFromParsed(words: unknown): string[] {
 
 type SentenceLearningTarget = { id: string; lemma: string; translation?: string; knownMeaning?: string; kind?: 'new_word' | 'new_sense' };
 type SenseProposal = { kind: 'new_sense'; wordId: string; lemma: string; translation: string; partOfSpeech: string; explanation: string; knownMeaning: string; knownMeaningLocale: NativeLanguageCode; difficulty: 2 | 3 };
-type TeachingProposal = { lemma: string; translation: string; partOfSpeech: string; kind?: 'new_word' | 'new_sense'; wordId?: string; explanation?: string; knownMeaning?: string; knownMeaningLocale?: NativeLanguageCode; difficulty?: 1 | 2 | 3 };
 function informedCurriculumLevel(level: string): 'beginner' | 'intermediate' | 'advanced' {
   return /avanç|advanced|\b[BC][2]\b|\bC1\b/iu.test(level) ? 'advanced' : /intermedi|\bB1\b/iu.test(level) ? 'intermediate' : 'beginner';
 }
@@ -399,11 +398,55 @@ export async function startNewWordsPractice(input: { count?: unknown; vocabulary
   return { ...readSessionLanguageSnapshot(session.fields, profile.fields.language_code), sessionId: session.id, status: "preparing", requestedWordCount: count };
 }
 
+// ---------- Pacote único simplificado (1 chamada de IA: palavras + 3 frases) ----------
+
+export async function generateNewWordsBundle(
+  knownWords: Array<{ lemma: string; translation: string }>,
+  bankWords: ExistingBankWord[],
+  count: number,
+  language: string,
+  level: string,
+  usage?: AiUsage,
+  nativeLanguageCode: NativeLanguageCode = "pt-BR",
+  excludedLemmas: string[] = []
+): Promise<{ words: BundledNewWord[]; rejectionReasons: Record<string, number> }> {
+  const nativeName = pedagogicalLanguageName(nativeLanguageCode);
+  const knownSample = knownWords.slice(0, MAX_KNOWN_VOCABULARY_IN_PROMPT).map((word) => word.lemma);
+  const avoidList = [...new Set([...knownSample, ...excludedLemmas])];
+  if (usage) usage.calls += 1;
+  const ai = await createChatCompletion([
+    {
+      role: "system",
+      content: [
+        `Você é um professor de ${language}. Escolha ${count} palavras NOVAS, úteis e do dia a dia adequadas ao nível do aluno.`,
+        `Para CADA palavra, crie exatamente ${SENTENCES_PER_WORD} frases curtas, naturais e claras em ${language} (de 2 a 10 palavras) usando a palavra-alvo, com tradução natural em ${nativeName}.`,
+        `Traduza verbos no infinitivo (forma de dicionário).`,
+        `Opcionalmente, inclua até 2 itens em supportWords apenas para palavras difíceis de apoio.`,
+        `Não repita nenhuma palavra da lista já conhecida pelo aluno.`,
+        `Responda somente JSON válido: {"words":[{"lemma":"...","translation":"...","part_of_speech":"noun|verb|adjective|adverb|phrase","sentences":[{"text":"...","translation":"...","supportWords":[{"text":"...","translation":"..."}]}]}]}.`
+      ].join(" ")
+    },
+    {
+      role: "user",
+      content: `Idioma: ${language}\nNível: ${level}\nQuantidade de palavras: ${count}\nFrases por palavra: ${SENTENCES_PER_WORD}\nPalavras já conhecidas (não repetir): ${JSON.stringify(avoidList)}`
+    }
+  ], {
+    temperature: 0.55,
+    maxTokens: Math.min(3600, Math.max(1200, count * 420)),
+    operation: "new-words.bundle",
+    timeoutMs: 20_000,
+    responseFormat: "json",
+    disableThinking: true
+  });
+  if (usage) usage.tokens += ai.tokensUsed ?? 0;
+  const parsed = parseJsonObject(ai.content) as { words?: unknown };
+  return validateNewWordsBundle(parsed.words, bankWords, count);
+}
+
 /**
- * Gera o deck da sessão em "preparing" (IA propõe → words+senses → frases com
- * rodadas → reposição → cards → ativa) e esquenta o áudio. Executa em background
- * (after() da rota): qualquer erro marca a sessão como "failed" — estado que a
- * UI trata — e é engolido aqui com console.error.
+ * Gera o deck da sessão em segundo plano (after() da rota) em 1 chamada de IA
+ * (com no máximo 1 retry se faltarem palavras). Palavras só são gravadas no
+ * banco depois que suas frases estiverem validadas (zero palavras órfãs).
  */
 export async function generateNewWordsDeck(sessionId: string): Promise<void> {
   const client = getTeableClient();
@@ -430,16 +473,10 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
       { field: "language_profile_id", value: profile.id }
     ];
     const session = await client.getRecord<PracticeSessionFields>("practiceSessions", sessionId);
-    // Só prossegue se a sessão continua em "preparing": inexistente, de outro
-    // usuário ou já fora de preparing (ex.: abandonada) = nada a fazer.
     if (session?.fields.user_id !== user.id || session.fields.language_profile_id !== profile.id
       || session.fields.type !== SESSION_TYPE || session.fields.status !== "preparing") return;
     const snapshot = readSessionLanguageSnapshot(session.fields, profile.fields.language_code);
     const nativeLanguageCode = snapshot.nativeLanguageCode;
-    const sessionConfiguration = parseJsonObject(session.fields.configuration_json ?? "{}");
-    const curriculumPolicy = sessionConfiguration.vocabularyLearningPolicy === "sense-curriculum-v1";
-    const senseKeyForEntry = curriculumPolicy ? canonicalSurfaceSenseKey : canonicalSenseKey;
-    const normalizeEntry = curriculumPolicy ? normalizeVocabularySpelling : normalizeVocabularyToken;
     const claim = await client.claimNewWordsGenerationJob(sessionId, profile.id);
     if (claim.status !== "claimed" || !claim.leaseId) return;
     generationLeaseId = claim.leaseId;
@@ -449,7 +486,6 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
 
     const allWords = await client.listRecordsWhereAll<WordFields>("words", scopeFilters);
     finishStage("vocabulary_ms");
-    const curriculumSenses = curriculumPolicy ? await listSensesByWordIds(allWords.map(word => word.id)) : new Map<string, TeableRecord<WordSenseFields>[]>();
     const language = profile.fields.language_name || profile.fields.language_code || "Inglês";
     const level = profile.fields.level || "intermediário";
     const bankWords: ExistingBankWord[] = allWords.map((word) => ({
@@ -457,220 +493,133 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
       displayText: word.fields.display_text || "",
       formsJson: word.fields.forms_json
     }));
-    // Lemma + tradução ajudam a IA a escolher palavras que combinem com o repertório.
     const knownWordsForPrompt = allWords
       .map((word) => ({ lemma: word.fields.display_text || word.fields.lemma || "", translation: word.fields.translation || "" }))
       .filter((word) => word.lemma);
 
-    // Reserva é atômica no banco. Uma entrada só é usada depois de validar de
-    // novo a palavra e cada frase contra o vocabulário atual do perfil.
-    // Legacy stock has no sense inventory version; opt-in sessions cannot reuse it.
-    const reserved = curriculumPolicy ? [] : await client.reserveNewWordsInventory(sessionId, profile.id,
-      profile.fields.language_code, profile.fields.level || "intermediário", count, nativeLanguageCode)
-      .catch(() => [] as NewWordsInventoryItem[]);
-    const cachedSentences = new Map<string, GeneratedSentence[]>();
-    const cachedProposals: ReturnType<typeof validateProposedWords> = [];
-    const seenCached = new Set<string>();
-    for (const item of reserved) {
-      const key = normalizeEntry(item.lemma);
-      if (seenCached.has(key)) continue;
-      const proposal = validateProposedWords([{ lemma: item.lemma, translation: item.translation,
-        part_of_speech: item.partOfSpeech }], bankWords, 1)[0];
-      if (!proposal) continue;
-      const validated = validateGeneratedSentences(item.sentences,
-        [{ id: item.id, lemma: item.lemma }], knownWordsForPrompt.map((word) => word.lemma), { requireSupport: true });
-      const sentences = validated.sentencesByWord.get(item.id) ?? [];
-      if (!sentences.length) continue;
-      cachedProposals.push(proposal);
-      cachedSentences.set(key, sentences.slice(0, SENTENCES_PER_WORD));
-      seenCached.add(key);
-    }
-    const senseProposal = curriculumPolicy ? await generateNewSenseProposal(allWords, curriculumSenses, allWords.length, language, level, aiUsage, nativeLanguageCode).catch(error => {
-      console.warn('new words: sense proposal unavailable', safeErrorType(error));
-      return null;
-    }) : null;
-    const remaining = count - cachedProposals.length - (senseProposal ? 1 : 0);
-    const proposalBank = [...bankWords, ...cachedProposals.map((word) => ({
-      lemma: word.lemma, displayText: word.lemma, formsJson: "[]"
-    }))];
-    const generatedProposals = remaining > 0
-      ? (await generateNewWordProposals(curriculumPolicy ? knownWordsForPrompt.slice(0, MAX_KNOWN_VOCABULARY_IN_PROMPT) : knownWordsForPrompt, proposalBank, remaining, language, level, aiUsage, nativeLanguageCode, { exactSpelling: curriculumPolicy })).slice(0, remaining)
-      : [];
-    let proposals: TeachingProposal[] = [...cachedProposals, ...generatedProposals];
-    if (curriculumPolicy) {
-      const available: TeachingProposal[] = [...proposals, ...(senseProposal ? [senseProposal] : [])];
-      const candidates: LearningTarget[] = available.map((proposal, index) => ({
-        kind: proposal.kind ?? 'new_word', targetId: String(index), spelling: proposal.lemma,
-        senseId: `proposal:${index}`, translation: proposal.translation, difficulty: proposal.difficulty ?? 1,
-        ...(proposal.kind === 'new_sense' ? { wordId: proposal.wordId!, distinctnessValidated: true } : {}),
-      } as LearningTarget));
-      proposals = rankVocabularyLearningTargets({ candidates, knownWords: curriculumInventory(allWords, curriculumSenses), registeredWordCount: allWords.length, informedLevel: informedCurriculumLevel(level), performance: curriculumPerformance(curriculumSenses), limit: count }).map(target => available[Number(target.targetId)]);
-    }
-    finishStage("proposals_ms");
-
-    // 2. Persiste as palavras + sentido primário (idempotente por canonical_key/sense_key)
-    //    e gera as frases (validadas); encapsulado para a reposição reutilizar o mesmo caminho.
-    const now = new Date().toISOString();
-    const reviewDue = new Date(Date.now() + 7 * 86400000).toISOString();
-    const knownLemmas = knownWordsForPrompt.map((word) => word.lemma);
-    const buildWordsWithSentences = async (proposalList: typeof proposals) => {
-      const persistenceStartedAt = Date.now();
-      // Includes inventory reserved before this contract existed. No word or
-      // primary sense may be persisted merely because cached JSON is well formed.
-      await assertVerifiedMeanings(proposalList.map((word, index) => ({ id: String(index), ...word })), language, nativeLanguageCode);
-      const created: NewWordPreview[] = [];
-      for (const proposal of proposalList) {
-        if (proposal.kind === 'new_sense') {
-          const word = allWords.find(word => word.id === proposal.wordId);
-          if (!word || word.fields.user_id !== user.id || word.fields.language_profile_id !== profile.id) continue;
-          const target = proposal as SenseProposal;
-          // A rejected/partial lesson must never create a registered sense that the learner never sees.
-          const prepared = await generateSentencesForWords([{ id: word.id, lemma: target.lemma,
-            translation: target.translation, knownMeaning: target.knownMeaning, kind: 'new_sense' }],
-            knownLemmas, language, level, aiUsage, nativeLanguageCode);
-          const targetSentences = prepared.sentencesByWord.get(word.id) ?? [];
-          if (targetSentences.length !== SENTENCES_PER_WORD) continue;
-          // Generation may take seconds; compare ALL current meanings again before insertion.
-          const existingSenses = (await listSenses(client, word.id)).filter(sense => sense.fields.user_id === user.id);
-          if (!await isDistinctSense(target, existingSenses, language, nativeLanguageCode, aiUsage)) continue;
-          const outcome = await createWordSenseWithOutcome({
-            Name: target.lemma, user_id: user.id, word_id: word.id,
-            sense_key: senseKeyForEntry(user.id, profile.id, target.lemma, target.translation),
-            translation: target.translation, translation_locale: nativeLanguageCode,
-            part_of_speech: target.partOfSpeech, source: 'session', is_primary: false,
-            sense_order: nextSenseOrderFromList(existingSenses), total_uses: 0,
-            review_due_at: reviewDue, review_state: 'new', created_at: now,
-          });
-          // A concurrent registration belongs to review, not another "new sense" lesson.
-          if (!outcome.created) continue;
-          cachedSentences.set(normalizeEntry(target.lemma), targetSentences);
-          created.push({ wordId: word.id, senseId: outcome.sense.id, lemma: target.lemma,
-            translation: target.translation, partOfSpeech: target.partOfSpeech,
-            kind: 'new_sense', explanation: target.explanation, knownMeaning: target.knownMeaning, knownMeaningLocale: target.knownMeaningLocale });
-          continue;
-        }
-        const canonicalKey = canonicalVocabularyKey(user.id, profile.id, proposal.lemma);
-        let word: TeableRecord<WordFields> | undefined = allWords.find((item) => item.fields.canonical_key === canonicalKey);
-        if (!word) {
-          try {
-            word = await client.createRecord<WordFields>("words", {
-              Name: proposal.lemma,
-              user_id: user.id,
-              language_profile_id: profile.id,
-              lemma: proposal.lemma,
-              canonical_key: canonicalKey,
-              display_text: proposal.lemma,
-              forms_json: "[]",
-              translation: proposal.translation,
-              translation_locale: nativeLanguageCode,
-              part_of_speech: proposal.partOfSpeech,
-              familiarity_score: 1,
-              total_uses: 0,
-              last_used_at: now,
-              first_used_at: now,
-              review_due_at: reviewDue
-            });
-            allWords.push(word);
-          } catch (error) {
-            if (!(error instanceof TeableRequestError) || ![400, 409, 422].includes(error.status)) throw error;
-            word = (await client.listRecordsWhereAll<WordFields>("words", [
-              ...scopeFilters, { field: "canonical_key", value: canonicalKey }
-            ]))[0];
-            if (!word) throw error;
-          }
-        }
-        const existingSenses = (await listSenses(client, word.id));
-        let sense = existingSenses.find((item) => item.fields.sense_key === senseKeyForEntry(user.id, profile.id, proposal.lemma, proposal.translation)
-          || (curriculumPolicy && item.fields.user_id === user.id && item.fields.word_id === word.id
-            && normalizeVocabularySpelling(item.fields.translation ?? "") === normalizeVocabularySpelling(proposal.translation)));
-        if (!sense) {
-          sense = await createWordSense({
-            Name: proposal.lemma,
-            user_id: user.id,
-            word_id: word.id,
-            sense_key: senseKeyForEntry(user.id, profile.id, proposal.lemma, proposal.translation),
-            translation: proposal.translation,
-            translation_locale: nativeLanguageCode,
-            part_of_speech: proposal.partOfSpeech || undefined,
-            source: "session",
-            is_primary: true,
-            sense_order: nextSenseOrderFromList(existingSenses),
-            total_uses: 0,
-            review_due_at: reviewDue,
-            review_state: "new",
-            created_at: now
-          });
-        }
-        created.push({ wordId: word.id, senseId: sense.id, lemma: proposal.lemma, translation: proposal.translation, partOfSpeech: proposal.partOfSpeech });
-      }
-      stages.words_senses_ms = (stages.words_senses_ms ?? 0) + Date.now() - persistenceStartedAt;
-      const sentencesStartedAt = Date.now();
-      const uncached = created.filter((word) => !cachedSentences.has(normalizeEntry(word.lemma)));
-      const generation = await generateSentencesForWords(uncached.map((word) => ({ id: word.wordId, lemma: word.lemma, ...(curriculumPolicy ? { translation: word.translation, kind: word.kind ?? "new_word", knownMeaning: word.knownMeaning } : {}) })),
-        knownLemmas, language, level, aiUsage, nativeLanguageCode);
-      for (const word of created) {
-        const cached = cachedSentences.get(normalizeEntry(word.lemma));
-        if (cached) generation.sentencesByWord.set(word.wordId, cached);
-      }
-      generation.droppedWordIds = created.filter((word) => !generation.sentencesByWord.get(word.wordId)?.length)
-        .map((word) => word.wordId);
-      stages.sentences_ms = (stages.sentences_ms ?? 0) + Date.now() - sentencesStartedAt;
-      const usable = created.filter((word) => generation.sentencesByWord.get(word.wordId)?.length);
-      const sentences = usable.flatMap((word) => (generation.sentencesByWord.get(word.wordId) ?? []).map((generated) => ({ word, generated })));
-      return { usable, sentences, generation };
+    // 1 chamada principal de IA para palavras + 3 frases por palavra; no máximo 1 retry se houver déficit.
+    const rejectionReasons: Record<string, number> = {};
+    const mergeRejections = (source: Record<string, number>) => {
+      for (const [reason, total] of Object.entries(source)) rejectionReasons[reason] = (rejectionReasons[reason] ?? 0) + total;
     };
+    const first = await generateNewWordsBundle(knownWordsForPrompt, bankWords, count, language, level, aiUsage, nativeLanguageCode);
+    mergeRejections(first.rejectionReasons);
+    let bundled = [...first.words];
+    finishStage("bundle_ms");
 
-    // 1ª leva de palavras + frases.
-    const proposedLemmas = new Set(proposals.map((proposal) => normalizeEntry(proposal.lemma)));
-    const firstBatch = await buildWordsWithSentences(proposals);
-    finishStage("first_batch_ms");
-    let { usable, sentences } = firstBatch;
-    const { generation } = firstBatch;
-    // Reposição: completa o pedido com palavras novas enquanto houver déficit (máx. 2 rodadas).
-    // Falha na reposição não derruba a sessão: ela abre com as palavras que já tem
-    // (a UI avisa o déficit); erros da PRIMEIRA leva continuam propagando.
-    for (let topUp = 0; topUp < 2 && usable.length < count; topUp += 1) {
+    if (bundled.length < count) {
       try {
-        const deficit = count - usable.length;
-        // No top-up o deficit é o alvo: corta o excedente nele.
-        const extraProposals = (await generateNewWordProposals(
-          knownWordsForPrompt.filter((word) => !proposedLemmas.has(normalizeEntry(word.lemma))).slice(0, curriculumPolicy ? MAX_KNOWN_VOCABULARY_IN_PROMPT : undefined),
-          bankWords, deficit, language, level, aiUsage, nativeLanguageCode, { exactSpelling: curriculumPolicy }
-        )).slice(0, deficit);
-        const fresh = extraProposals.filter((proposal) => !proposedLemmas.has(normalizeEntry(proposal.lemma)));
-        if (!fresh.length) break;
-        fresh.forEach((proposal) => proposedLemmas.add(normalizeEntry(proposal.lemma)));
-        const extra = await buildWordsWithSentences(fresh);
-        usable = [...usable, ...extra.usable];
-        sentences = [...sentences, ...extra.sentences];
+        const deficit = count - bundled.length;
+        const alreadyPicked = bundled.map((item) => item.lemma);
+        const extendedBank: ExistingBankWord[] = [
+          ...bankWords,
+          ...bundled.map((item) => ({ lemma: item.lemma, displayText: item.lemma, formsJson: "[]" }))
+        ];
+        const retry = await generateNewWordsBundle(knownWordsForPrompt, extendedBank, deficit, language, level, aiUsage, nativeLanguageCode, alreadyPicked);
+        mergeRejections(retry.rejectionReasons);
+        bundled = [...bundled, ...retry.words].slice(0, count);
       } catch (error) {
-        console.warn("new words: top-up failed", safeErrorType(error));
-        break;
+        console.warn("new words: retry bundle failed", safeErrorType(error));
       }
     }
-    if (!usable.length) throw new LearningStateError("Não foi possível montar as frases agora. Tente novamente em instantes.", 502);
-    finishStage("top_up_ms");
+    if (!bundled.length) throw new LearningStateError("Não foi possível montar as frases agora. Tente novamente em instantes.", 502);
+    finishStage("retry_ms");
 
-    // 3. Grava os cards da sessão (mesmo ciclo dos flashcards).
+    // Só grava no banco as palavras que já têm frases validadas (zero órfãs).
+    const now = new Date().toISOString();
+    const reviewDue = new Date(Date.now() + 86_400_000).toISOString();
+    const usable: NewWordPreview[] = [];
+    const sentences: Array<{ word: NewWordPreview; generated: GeneratedSentence }> = [];
+
+    for (const entry of bundled) {
+      const canonicalKey = canonicalVocabularyKey(user.id, profile.id, entry.lemma);
+      let word: TeableRecord<WordFields> | undefined = allWords.find((item) => item.fields.canonical_key === canonicalKey);
+      if (!word) {
+        try {
+          word = await client.createRecord<WordFields>("words", {
+            Name: entry.lemma,
+            user_id: user.id,
+            language_profile_id: profile.id,
+            lemma: entry.lemma,
+            canonical_key: canonicalKey,
+            display_text: entry.lemma,
+            forms_json: "[]",
+            translation: entry.translation,
+            translation_locale: nativeLanguageCode,
+            part_of_speech: entry.partOfSpeech,
+            familiarity_score: 1,
+            total_uses: 0,
+            last_used_at: now,
+            first_used_at: now,
+            review_due_at: reviewDue
+          });
+          allWords.push(word);
+        } catch (error) {
+          if (!(error instanceof TeableRequestError) || ![400, 409, 422].includes(error.status)) throw error;
+          word = (await client.listRecordsWhereAll<WordFields>("words", [
+            ...scopeFilters, { field: "canonical_key", value: canonicalKey }
+          ]))[0];
+          if (!word) throw error;
+        }
+      }
+      const existingSenses = await listSenses(client, word.id);
+      const senseKey = canonicalSenseKey(user.id, profile.id, entry.lemma, entry.translation);
+      let sense = existingSenses.find((item) => item.fields.sense_key === senseKey || item.fields.is_primary);
+      if (!sense) {
+        sense = await createWordSense({
+          Name: entry.lemma,
+          user_id: user.id,
+          word_id: word.id,
+          sense_key: senseKey,
+          translation: entry.translation,
+          translation_locale: nativeLanguageCode,
+          part_of_speech: entry.partOfSpeech || undefined,
+          example_sentence: entry.sentences[0]?.text,
+          source: "session",
+          is_primary: true,
+          sense_order: nextSenseOrderFromList(existingSenses),
+          total_uses: 0,
+          review_due_at: reviewDue,
+          review_state: "new",
+          created_at: now
+        });
+      } else if (!sense.fields.example_sentence && entry.sentences[0]?.text) {
+        await updateWordSense(sense.id, { example_sentence: entry.sentences[0].text }).catch(() => undefined);
+      }
+
+      const preview: NewWordPreview = {
+        wordId: word.id,
+        senseId: sense.id,
+        lemma: entry.lemma,
+        translation: entry.translation,
+        partOfSpeech: entry.partOfSpeech
+      };
+      usable.push(preview);
+      for (const generated of entry.sentences) {
+        sentences.push({ word: preview, generated });
+      }
+    }
+    finishStage("words_senses_ms");
+
     const cardFields = sentences.map(({ word, generated }, position): FlashcardFields => ({
-        user_id: user.id,
-        practice_session_id: sessionId,
-        target_word_id: word.wordId,
-        target_sense_id: word.senseId,
-        supporting_word_ids: "[]",
-        card_type: "translation",
-        prompt: generated.text,
-        expected_answer: generated.translation,
-        accepted_answers: "[]",
-        translation: generated.translation,
-        explanation: JSON.stringify({ supportWords: generated.supportWords ?? [] }),
-        sentence: generated.text,
-        audio_text: generated.text,
-        difficulty: 1,
-        initial_position: position,
-        generation_source: "ai",
-        created_at: now
-      }));
+      user_id: user.id,
+      practice_session_id: sessionId,
+      target_word_id: word.wordId,
+      target_sense_id: word.senseId,
+      supporting_word_ids: "[]",
+      card_type: "translation",
+      prompt: generated.text,
+      expected_answer: generated.translation,
+      accepted_answers: "[]",
+      translation: generated.translation,
+      explanation: JSON.stringify({ supportWords: generated.supportWords ?? [] }),
+      sentence: generated.text,
+      audio_text: generated.text,
+      difficulty: 1,
+      initial_position: position,
+      generation_source: "ai",
+      created_at: now
+    }));
     if (!await client.setNewWordsGenerationStage(sessionId, profile.id, generationLeaseId, "persisting")) {
       generationLeaseId = "";
       throw new LearningStateError("A geração perdeu a reserva da sessão.", 409);
@@ -683,34 +632,27 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
       throw new Error("O lote de frases retornou posições incompletas.");
     }
     const cards: NewWordsSentence[] = sentences.map(({ word, generated }, position) => ({
-        id: recordsByPosition.get(position)!.id,
-        sessionId,
-        targetWordId: word.wordId,
-        targetSenseId: word.senseId,
-        sentence: generated.text,
-        translation: generated.translation,
-        audioText: generated.text,
-        supportWords: generated.supportWords ?? [],
-        position
-      }));
+      id: recordsByPosition.get(position)!.id,
+      sessionId,
+      targetWordId: word.wordId,
+      targetSenseId: word.senseId,
+      sentence: generated.text,
+      translation: generated.translation,
+      audioText: generated.text,
+      supportWords: generated.supportWords ?? [],
+      position
+    }));
 
-    // Exemplo da primeira frase vira exemplo do sentido primário.
-    for (const word of usable) {
-      const first = cards.find((sentence) => sentence.targetWordId === word.wordId);
-      if (first) await updateWordSense(word.senseId, { example_sentence: first.sentence }).catch(() => undefined);
-    }
-
-    // 4. Relê antes de ativar: o usuário pode ter abandonado durante a geração
-    //    (não há botão de sair na espera, mas o app pode ter fechado) — nesse
-    //    caso a sessão permanece como está e o deck é descartado.
     const freshSession = await client.getRecord<PracticeSessionFields>("practiceSessions", sessionId);
     if (!freshSession || freshSession.fields.status !== "preparing") return;
 
     const activated = await client.updatePracticeSessionIfStatus<PracticeSessionFields>(sessionId, user.id, profile.id, "preparing", {
       status: "active",
-      ...(curriculumPolicy ? { configuration_json: JSON.stringify({ ...sessionConfiguration, curriculumTargets: usable.map(word => ({ wordId: word.wordId, senseId: word.senseId, kind: word.kind ?? 'new_word', explanation: word.explanation, knownMeaning: word.knownMeaning, knownMeaningLocale: word.knownMeaningLocale })) }) } : {}),
-      focus: JSON.stringify({ count, wordIds: usable.map((word) => word.wordId),
-        senseIds: usable.map((word) => word.senseId) }),
+      focus: JSON.stringify({
+        count,
+        wordIds: usable.map((word) => word.wordId),
+        senseIds: usable.map((word) => word.senseId)
+      }),
       selected_word_count: usable.length,
       unique_card_count: cards.length,
       updated_at: new Date().toISOString()
@@ -718,33 +660,24 @@ export async function generateNewWordsDeck(sessionId: string): Promise<void> {
     if (!activated) return;
     finishStage("activation_ms");
     const durationMs = Date.now() - operationStartedAt;
-    console.info("learning_generation", { type: SESSION_TYPE, session_id: sessionId, requested_count: count,
-      word_count: usable.length, card_count: cards.length, cache_reserved: reserved.length,
-      cache_valid: cachedProposals.length, duration_ms: durationMs, stages, ai_calls: aiUsage.calls,
-      ai_tokens: aiUsage.tokens, status: "active" });
+    console.info("learning_generation", {
+      type: SESSION_TYPE, session_id: sessionId, requested_count: count,
+      word_count: usable.length, card_count: cards.length, duration_ms: durationMs,
+      stages, ai_calls: aiUsage.calls, ai_tokens: aiUsage.tokens, status: "active"
+    });
     await client.createEvent(user.id, "new_words_generation_completed", {
       session_id: sessionId, requested_count: count, word_count: usable.length,
       card_count: cards.length, duration_ms: durationMs, stages, ai_calls: aiUsage.calls,
-      ai_tokens: aiUsage.tokens, cache_reserved: reserved.length,
-      cache_valid: cachedProposals.length, rejection_reasons: generation.rejectionReasons
+      ai_tokens: aiUsage.tokens, rejection_reasons: rejectionReasons
     }).catch(() => undefined);
     await client.createEvent(user.id, "new_words_session_started", {
-      session_id: sessionId,
-      requested_count: count,
-      word_count: usable.length,
-      sentence_count: cards.length,
-      dropped_word_ids: generation.droppedWordIds,
-      rejection_reasons: generation.rejectionReasons
+      session_id: sessionId, requested_count: count, word_count: usable.length,
+      sentence_count: cards.length, rejection_reasons: rejectionReasons
     });
 
-    // A geração já roda no after() da rota. Prepara só a janela inicial;
-    // o cliente mantém as próximas frases aquecidas conforme o aluno avança.
     const warmTexts = cards.slice(0, 3).map((card) => card.audioText);
     await warmCachedSpeech(warmTexts, profile.fields.language_code).catch(() => undefined);
-
   } catch (error) {
-    // Best-effort: marca "failed" (é isso que sinaliza a UI) sem pisotear um
-    // status que já mudou (ex.: abandonada durante a geração) e engole o erro.
     if (userId && generationLeaseId && profileId) {
       const reason = error instanceof Error ? error.message.slice(0, 200) : "erro desconhecido";
       const failed = await client.failNewWordsGenerationJob(sessionId, profileId, generationLeaseId, reason).catch(() => false);
@@ -805,7 +738,6 @@ export async function getActiveNewWordsPractice(): Promise<ActiveNewWordsPractic
   const answeredIds = new Set(attempts.filter((attempt) => !attempt.fields.undone_at).map((attempt) => attempt.fields.flashcard_id));
   const next = sentences.find((sentence) => !answeredIds.has(sentence.id));
   const words = await sessionWordPreviews(client, user.id, profile.id, session);
-  await assertVerifiedMeanings(words.map(word => ({ id: word.wordId, lemma: word.lemma, translation: word.translation })), profile.fields.language_code, snapshot.nativeLanguageCode);
   await client.createEvent(user.id, "new_words_session_resumed", { session_id: session.id, answered_count: answeredIds.size });
   return {
     ...snapshot,
@@ -1033,11 +965,18 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
     { field: "user_id", value: user.id },
     { field: "language_profile_id", value: profile.id }
   ];
-  const [sessions, attemptRecords] = await Promise.all([
-    client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters),
-    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "user_id", user.id)
+  // Consulta escopada apenas à sessão atual (evita ler o histórico inteiro do usuário a cada frase).
+  const [rawSession, attemptRecords] = await Promise.all([
+    typeof client.getRecord === "function"
+      ? client.getRecord<PracticeSessionFields>("practiceSessions", sessionId).catch(() => null)
+      : Promise.resolve(null),
+    client.listRecordsWhere<FlashcardAttemptFields>("flashcardAttempts", "practice_session_id", sessionId)
   ]);
-  const session = sessions.find((item) => item.id === sessionId && item.fields.type === SESSION_TYPE && item.fields.status === "active");
+  const session = rawSession && rawSession.fields.user_id === user.id && rawSession.fields.language_profile_id === profile.id
+    && rawSession.fields.type === SESSION_TYPE && rawSession.fields.status === "active"
+    ? rawSession
+    : (await client.listRecordsWhereAll<PracticeSessionFields>("practiceSessions", scopeFilters))
+        .find((item) => item.id === sessionId && item.fields.type === SESSION_TYPE && item.fields.status === "active");
   if (!session) throw new LearningStateError("Sessão ativa não encontrada.", 404);
   const snapshot = await assertRequestSessionCompatibility(session.fields, profile.fields.language_code);
 
@@ -1054,39 +993,26 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
   const next = sentences.find((sentence) => !answeredIds.has(sentence.id));
   if (!next || next.id !== sentenceId) throw new LearningStateError("A tentativa não corresponde à próxima frase da sessão.", 409);
 
-  // Contexto pedagógico: palavra + sentidos cadastrados.
-  const words = await client.listRecordsWhereAll<WordFields>("words", scopeFilters);
-  const word = words.find((item) => item.id === next.targetWordId);
+  // Busca somente a palavra-alvo da frase atual (1 linha).
+  const directWord = typeof client.getRecord === "function"
+    ? await client.getRecord<WordFields>("words", next.targetWordId).catch(() => null)
+    : null;
+  const word = directWord && directWord.fields.user_id === user.id && directWord.fields.language_profile_id === profile.id
+    ? directWord
+    : (await client.listRecordsWhereAll<WordFields>("words", scopeFilters)).find((item) => item.id === next.targetWordId);
   if (!word) throw new LearningStateError("Palavra da frase não encontrada.", 404);
   const senses = (await listSensesByWordIds([word.id])).get(word.id) ?? [];
 
-  await assertVerifiedMeanings((senses.length ? senses.map(sense => ({
-    id: sense.id, lemma: word.fields.display_text || word.fields.lemma,
-    translation: sense.fields.translation || "", context: sense.fields.example_sentence
-  })) : [{ id: word.id, lemma: word.fields.display_text || word.fields.lemma, translation: word.fields.translation || "" }]),
-  profile.fields.language_code, snapshot.nativeLanguageCode);
-
-  // Match exato nem chama a IA: tradução idêntica à referência é "correct"
-  // determinístico — pula a chamada (julgamento instantâneo) e não há novo
-  // significado a explorar quando a tradução é a própria referência.
+  // Fast-path determinístico: tradução exata ou equivalente simples responde instantaneamente sem chamar IA.
+  const quickMatch = compareFlashcardAnswer(userTranslation, next.translation);
   let judgment: JudgedTranslation;
-  if (compareFlashcardAnswer(userTranslation, next.translation) === "exact") {
+  if (quickMatch === "exact" || quickMatch === "acceptable") {
     judgment = fallbackJudgment(userTranslation, next.translation, snapshot.nativeLanguageCode);
   } else {
-    // 1) IA professora; 2) fallback determinístico se a IA falhar.
     judgment = await requestTeacherJudgment(next, word, senses, userTranslation, snapshot.nativeLanguageCode).catch(() => null) ?? fallbackJudgment(userTranslation, next.translation, snapshot.nativeLanguageCode);
   }
 
-  // Expansão de significados: tradução válida diferente das cadastradas.
-  let senseCreated = false;
-  if ((judgment.verdict === "correct" || judgment.verdict === "acceptable") && judgment.newSenseTranslation) {
-    senseCreated = await expandWordSense(user.id, profile.id, word, senses, judgment.newSenseTranslation, next.sentence, snapshot.nativeLanguageCode, profile.fields.language_code, parseJsonObject(session.fields.configuration_json ?? "{}").vocabularyLearningPolicy === "sense-curriculum-v1");
-    if (senseCreated) {
-      await client.createEvent(user.id, "new_words_sense_expanded", {
-        session_id: sessionId, word_id: word.id, translation: judgment.newSenseTranslation, sentence: next.sentence
-      });
-    }
-  }
+  const senseCreated = false;
 
   // A RPC persiste tentativa, review SRS, marcador e evento na mesma transação.
   const matchResult = mapVerdictToMatch(judgment.verdict);
@@ -1139,86 +1065,34 @@ export async function judgeNewWordsAttempt(input: JudgeInput): Promise<NewWordsA
 async function requestTeacherJudgment(
   sentence: NewWordsSentence,
   word: TeableRecord<WordFields>,
-  senses: TeableRecord<WordSenseFields>[],
+  _senses: TeableRecord<WordSenseFields>[],
   userTranslation: string,
   nativeLanguageCode: NativeLanguageCode = 'pt-BR'
 ): Promise<JudgedTranslation> {
-  const knownSenses = senses.map((sense) => ({ id: sense.id, translation: sense.fields.translation, translationLocale: sense.fields.translation_locale ?? "pt-BR", context: sense.fields.example_sentence }));
+  const nativeName = pedagogicalLanguageName(nativeLanguageCode);
   const ai = await createChatCompletion([
     { role: "system", content: [
-      `Você é um professor de idiomas gentil e objetivo corrigindo uma tradução para ${pedagogicalLanguageName(nativeLanguageCode)}.`,
+      `Você é um professor de idiomas gentil e objetivo corrigindo uma tradução para ${nativeName}.`,
       `Frase no idioma alvo: "${sentence.sentence}".`,
       `Tradução de referência: "${sentence.translation}".`,
-      `Palavra-alvo: "${word.fields.display_text || word.fields.lemma}" — significados cadastrados no banco: ${JSON.stringify(knownSenses)}.`,
-      "Avalie a tradução do aluno comparando com o significado da palavra-alvo na frase.",
+      `Palavra-alvo: "${word.fields.display_text || word.fields.lemma}" (${word.fields.translation || ""}).`,
       "Regras:",
-      '- verdict "correct": tradução fiel ao sentido da frase (mesmo com palavras diferentes).',
-      '- verdict "acceptable": tradução correta na essência, com diferença de registro ou nuance.',
-      `- verdict "minor_error": ideia certa, mas com erro pequeno de ortografia/concordância em ${pedagogicalLanguageName(nativeLanguageCode)}.`,
+      '- verdict "correct": tradução fiel ao sentido da frase (mesmo com sinônimos naturais).',
+      '- verdict "acceptable": correta na essência, com leve diferença de registro ou nuance.',
+      `- verdict "minor_error": ideia certa, com erro pequeno de ortografia/concordância em ${nativeName}.`,
       '- verdict "incorrect": sentido errado, incompleto ou não traduz a frase.',
-      `- feedback: 1 a 3 frases curtas em ${pedagogicalLanguageName(nativeLanguageCode)}, em tom de professor; se correto, elogie e reforce o significado da palavra-alvo.`,
-      '- A resposta é avaliada uma única vez: a interface mostra a correção e avança para a próxima frase. Não peça para tentar novamente, reenviar ou refazer esta tradução. Oriente a conferir a tradução corrigida.',
-      '- Antes de explicar um erro, compare a tradução do aluno com corrected_translation: descreva somente alterações realmente presentes. Não invente remoções de letras, erros de concordância ou mudanças de sentido.',
-      '- Exemplo de acentuação: "Nos estudamos na biblioteca." → "Nós estudamos na biblioteca." adiciona o acento em "Nós"; a letra s permanece. Nunca explique essa edição como "sem o s". Acentos também podem mudar o significado; avalie o contexto antes de escolher o veredito.',
-      `- corrected_translation: a melhor tradução em ${pedagogicalLanguageName(nativeLanguageCode)} (a de referência ou uma versão melhorada da do aluno).`,
-      `- new_sense_translation: quando a tradução do aluno estiver certa mas revelar um significado/nuance da palavra-alvo DIFERENTE dos significados cadastrados, informe esse novo significado em ${pedagogicalLanguageName(nativeLanguageCode)} (curto); caso contrário, null.`,
-      'Compare o significado com os IDs fornecidos, mesmo quando a tradução estiver em outra língua. Retorne sense_status=known_sense e matchedSenseId do sentido existente, ou sense_status=new_sense e matchedSenseId=null somente para significado novo. Uma tradução alternativa não é um sentido novo.',
-      'Responda somente JSON válido: {"sense_status":"known_sense|new_sense","matchedSenseId":null,"verdict":"correct|acceptable|minor_error|incorrect","feedback":"...","corrected_translation":"...","new_sense_translation":null}.'
+      `- feedback: 1 a 2 frases curtas em ${nativeName}. Não peça para tentar novamente; oriente a conferir a tradução corrigida.`,
+      `- corrected_translation: melhor tradução em ${nativeName}.`,
+      'Responda somente JSON válido: {"verdict":"correct|acceptable|minor_error|incorrect","feedback":"...","corrected_translation":"..."}.'
     ].join("\n") },
     { role: "user", content: `Tradução do aluno: "${userTranslation}"` }
-  ], { temperature: 0.2, maxTokens: 320, operation: "new-words.validation", timeoutMs: 12_000, responseFormat: "json", disableThinking: true });
+  ], { temperature: 0.2, maxTokens: 240, operation: "new-words.validation", timeoutMs: 12_000, responseFormat: "json", disableThinking: true });
   const parsed = parseJsonObject(ai.content);
   const judgment = sanitizeJudgment(parsed, sentence.translation, nativeLanguageCode, userTranslation);
   if (!judgment) throw new Error("Resposta da IA malformada.");
   judgment.feedback = await resolveCorrectionExplanation(judgment.feedback, 'auto', nativeLanguageCode, translateText, feedbackFallback(judgment.verdict, nativeLanguageCode));
-  if (judgment.newSenseTranslation && validateSenseMatch(parsed, knownSenses)?.kind !== "new") judgment.newSenseTranslation = undefined;
+  judgment.newSenseTranslation = undefined;
   return judgment;
-}
-
-async function expandWordSense(
-  userId: string,
-  profileId: string,
-  word: TeableRecord<WordFields>,
-  senses: TeableRecord<WordSenseFields>[],
-  translation: string,
-  exampleSentence: string,
-  nativeLanguageCode: NativeLanguageCode = 'pt-BR',
-  targetLanguageCode = "",
-  exactSpelling = false
-) {
-  const lemma = word.fields.lemma || word.fields.display_text || "";
-  const senseKey = (exactSpelling ? canonicalSurfaceSenseKey : canonicalSenseKey)(userId, profileId, lemma, translation);
-  const normalize = exactSpelling ? normalizeVocabularySpelling : normalizeVocabularyToken;
-  const normalized = normalize(translation);
-  const alreadyKnown = senses.some((sense) =>
-    matchesCanonicalSenseKey(sense.fields.sense_key, senseKey) ||
-    (sense.fields.translation?.trim() && normalize(sense.fields.translation) === normalized)
-  );
-  if (alreadyKnown) return false;
-  try {
-    await assertVerifiedMeanings([{ id: word.id, lemma, translation, partOfSpeech: word.fields.part_of_speech, context: exampleSentence }],
-      targetLanguageCode, nativeLanguageCode);
-    const outcome = await createWordSenseWithOutcome({
-      Name: lemma,
-      user_id: userId,
-      word_id: word.id,
-      sense_key: senseKey,
-      translation,
-      translation_locale: nativeLanguageCode,
-      part_of_speech: word.fields.part_of_speech || undefined,
-      example_sentence: exampleSentence.slice(0, 300),
-      source: "session",
-      is_primary: false,
-      sense_order: nextSenseOrderFromList(senses),
-      total_uses: 1,
-      review_due_at: new Date(Date.now() + 7 * 86400000).toISOString(),
-      review_state: "new",
-      created_at: new Date().toISOString()
-    });
-    return outcome.created;
-  } catch {
-    return false; // Falha ao expandir não pode travar a sessão.
-  }
 }
 
 function isOperationId(value: string) { return /^[a-zA-Z0-9_-]{8,100}$/.test(value); }

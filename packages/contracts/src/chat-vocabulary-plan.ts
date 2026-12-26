@@ -13,6 +13,8 @@ export type ChatVocabularyPlanInput = {
   /** Exact registered spellings; do not expand lemmas or inflections here. */
   knownSpellings: readonly string[];
   inventoryVersion: string;
+  /** Emit only the proposed spellings; no discovery or counts for other words. */
+  selectedOnly?: boolean;
 };
 
 export type ChatVocabularyPlanOccurrence = {
@@ -57,14 +59,16 @@ export function buildChatVocabularyPlan(input: ChatVocabularyPlanInput): ChatVoc
   };
   if (plan.segmentation === 'unsupported') return plan;
 
+  const selected = input.selectedOnly ? new Set(input.knownSpellings.map(normalizeVocabularySpelling).filter(Boolean)) : undefined;
+  if (selected && !selected.size) return plan;
   const messages = input.messages.filter(message => message.fields.role === 'user');
   const corrections = [...new Map((input.corrections ?? []).map(correction => [
     JSON.stringify(correction.fields), correction,
   ])).values()];
-  const observed = extractVocabularyOccurrences(messages, [], language);
+  const observed = extractVocabularyOccurrences(messages, [], language, undefined, selected);
   // Extracting with corrections supplies eligibility, while the uncorrected
   // stream preserves mistakes and excludes AI replacements from observed uses.
-  const eligibleIds = new Set(extractVocabularyOccurrences(messages, corrections, language)
+  const eligibleIds = new Set(extractVocabularyOccurrences(messages, corrections, language, undefined, selected)
     .filter(occurrence => occurrence.wasCorrect)
     .map(vocabularyOccurrenceId));
   const known = new Set(input.knownSpellings.map(normalizeVocabularySpelling).filter(Boolean));

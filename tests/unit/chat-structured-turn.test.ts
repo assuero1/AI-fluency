@@ -100,6 +100,80 @@ describe("turno estruturado do chat", () => {
     expect(createRecord.mock.calls.filter(([table]) => table === 'corrections')).toHaveLength(0);
   });
 
+  it('recovers literal spelling feedback without losing an existing valid correction', async () => {
+    createChatCompletion.mockResolvedValueOnce({content:JSON.stringify({assistant_reply:'Entiendo.',corrections:[
+      {original:'Es más sobre vendas',corrected:'Es más sobre ventas',explanation:'Use ventas no contexto comercial.'},
+      {original:'yo fue',corrected:'yo fui',explanation:'Use fui com yo.'}
+    ]})}).mockResolvedValueOnce({content:JSON.stringify({corrected_text:'Es más sobre vendas y ayer yo fue a la tienda.',explanation:'Em espanhol, escreva más.'})});
+    const result=await sendConversationMessage('conv-1','Es mais sobre vendas y ayer yo fue a la tienda.');
+    expect(result.corrections.map(row=>row.fields.original_text)).toEqual(['yo fue','Es mais sobre vendas y ayer yo fue a la tienda.']);
+    expect(result.assistantMessage.fields.text).toBe('Entiendo.');
+    expect(createChatCompletion).toHaveBeenCalledTimes(2);
+    expect(createChatCompletion.mock.calls[1][1]).toMatchObject({operation:'chat.correction-repair',timeoutMs:8000});
+  });
+
+  it('preserves valid feedback if quotation recovery fails and never attaches a fuzzy quote', async () => {
+    createChatCompletion.mockResolvedValueOnce({content:JSON.stringify({assistant_reply:'Entiendo.',corrections:[
+      {original:'Es más sobre vendas',corrected:'Es más sobre ventas',explanation:'Proposta com original errado.'},
+      {original:'yo fue',corrected:'yo fui',explanation:'Use fui.'}
+    ]})}).mockRejectedValueOnce(Error('timeout'));
+    const result=await sendConversationMessage('conv-1','Es mais sobre vendas y ayer yo fue a la tienda.');
+    expect(result.corrections.map(row=>row.fields.original_text)).toEqual(['yo fue']);
+    expect(result.assistantMessage.fields.text).toBe('Entiendo.');
+  });
+
+  it('rechecks discarded no-op feedback without accepting unchanged replacements', async () => {
+    createChatCompletion.mockResolvedValueOnce({content:JSON.stringify({assistant_reply:'Entiendo.',corrections:[
+      {original:'Es',corrected:'Es',explanation:'Explicação inválida.'}
+    ]})}).mockResolvedValueOnce({content:JSON.stringify({corrected_text:'Es más sobre vendas.',explanation:'Use o advérbio espanhol más.'})});
+    const result=await sendConversationMessage('conv-1','Es mais sobre vendas.');
+    expect(result.corrections.map(row=>row.fields.original_text)).toEqual(['Es mais sobre vendas.']);
+    expect(result.assistantMessage.fields.text).toBe('Entiendo.');
+    expect(createChatCompletion).toHaveBeenCalledTimes(2);
+    for(const [messages] of createChatCompletion.mock.calls){
+      expect(messages.filter((m:{role:string})=>m.role==='system')).toHaveLength(1);
+    }
+  });
+
+  it('reviews silent spelling changes without losing the first valid correction', async () => {
+    createChatCompletion.mockResolvedValueOnce({content:JSON.stringify({assistant_reply:'Ah, entiendo, es más sobre ventas.',corrections:[
+      {original:'Es mais',corrected:'Es más',explanation:'Use más em espanhol.'}
+    ]})}).mockResolvedValueOnce({content:JSON.stringify({corrected_text:'Es más sobre ventas.',explanation:'Ventas é a palavra para vendas comerciais.'})});
+    const result=await sendConversationMessage('conv-1','Es mais sobre vendas.');
+    expect(result.corrections.map(row=>row.fields.corrected_text)).toEqual(['Es más','Es más sobre ventas.']);
+    expect(result.assistantMessage.fields.text).toBe('Ah, entiendo, es más sobre ventas.');
+    expect(createChatCompletion).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a clean grounded spelling correction in a single LLM call without running an extra repair pass', async () => {
+    createChatCompletion.mockResolvedValueOnce({content:JSON.stringify({assistant_reply:'Qué bueno que tomaste esa decisión.',corrections:[
+      {original:'decision',corrected:'decisión',explanation:'Use o acento.'}
+    ]}),tokensUsed:10});
+    const result=await sendConversationMessage('conv-1','Hice una decision para hablar con clientes.');
+    expect(result.corrections.map(row=>row.fields.corrected_text)).toEqual(['decisión']);
+    expect(result.assistantMessage.fields.tokens_used).toBe(10);
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not trigger a redundant review call when the primary correction is already valid', async () => {
+    createChatCompletion.mockResolvedValueOnce({content:JSON.stringify({assistant_reply:'Entiendo.',corrections:[
+      {original:'mais',corrected:'más',explanation:'Más é o advérbio de quantidade.'}
+    ]}),tokensUsed:10});
+    const result=await sendConversationMessage('conv-1','Es mais sobre vendas.');
+    expect(result.corrections).toHaveLength(1);
+    expect(result.corrections[0].fields.original_text).toBe('mais');
+    expect(result.corrections[0].fields.explanation).toContain('advérbio');
+    expect(result.assistantMessage.fields.tokens_used).toBe(10);
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(translateText).not.toHaveBeenCalled();
+  });
+
+  it('does not manufacture corrections or run a reviewer for valid ambiguous vocabulary', async () => {
+    const result=await sendConversationMessage('conv-1','Necesito vendas para cubrir una herida.');
+    expect(result.corrections).toEqual([]);
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
   it("pede JSON mode, thinking desligado e orçamento de tokens suficiente ao modelo", async () => {
     await sendConversationMessage("conv-1", "I goes to school yesterday.");
 
@@ -160,7 +234,7 @@ describe("turno estruturado do chat", () => {
 
     expect(result.corrections).toHaveLength(1);
     expect(result.assistantMessage.fields.text).toBe("Almost! Try again.");
-    expect(translateText).toHaveBeenCalledWith('Use o passado simples.', 'auto', 'pt-BR');
+    expect(translateText).not.toHaveBeenCalled();
   });
 
   it('não salva erros históricos repetidos pela IA na mensagem atual', async () => {

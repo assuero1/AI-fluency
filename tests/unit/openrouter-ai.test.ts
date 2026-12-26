@@ -152,7 +152,7 @@ describe("OpenRouter transport", () => {
     expect(await createChatCompletion([{role:"user",content:"test"}],{timeoutMs:2000})).toMatchObject({model:"deepseek/deepseek-v4.1-flash"});expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("does not switch on output moderation rejection", async () => {
-    enableChain();const {assertContentSafe}=await import("@/lib/ai/content-safety");vi.mocked(assertContentSafe).mockRejectedValueOnce(new Error("Safety rejected"));
+    enableChain();vi.stubEnv("AI_CONTENT_SAFETY_ENABLED","true");const {assertContentSafe}=await import("@/lib/ai/content-safety");vi.mocked(assertContentSafe).mockRejectedValueOnce(new Error("Safety rejected"));
     const fetcher=vi.fn().mockResolvedValue(response());vi.stubGlobal("fetch",fetcher);
     await expect(createChatCompletion([{role:"user",content:"test"}])).rejects.toThrow("Safety rejected");expect(fetcher).toHaveBeenCalledTimes(1);vi.mocked(assertContentSafe).mockReset();
   });

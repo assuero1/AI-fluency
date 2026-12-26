@@ -3,7 +3,7 @@ import { getActiveModelOverride } from "./model-settings";
 import { getOpenRouterRouting, getOpenRouterFallbacks, getOpenRouterAttemptTimeout } from "./openrouter-config";
 
 export const DEEPINFRA_DEFAULT_AI_BASE_URL = "https://api.deepinfra.com/v1/openai";
-export const DEEPINFRA_DEFAULT_AI_MODEL = "deepseek-ai/DeepSeek-V3";
+export const DEEPINFRA_DEFAULT_AI_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
 export const DEEPINFRA_ALLOWED_SERVICE_TIERS = ["default", "priority", "flex"] as const;
 
 export function resolveDeepInfraServiceTier() {
@@ -47,7 +47,8 @@ export async function getAiConfig() {
     modelSource: override.chatModel ? ("teable" as const) : ("env" as const),
     temperature: Number(getEnv("AI_TEMPERATURE") ?? 0.4),
     maxTokens: Number(getEnv("AI_MAX_TOKENS") ?? 1200),
-    serviceTier: isDeepInfra ? resolveDeepInfraServiceTier() : undefined
+    serviceTier: isDeepInfra ? resolveDeepInfraServiceTier() : undefined,
+    contentSafetyEnabled: getEnv("AI_CONTENT_SAFETY_ENABLED") === "true"
   };
 }
 
@@ -66,6 +67,7 @@ export async function getAiStatus() {
     openRouterRouting: config.openRouterRouting,
     openRouterFallbacks: config.openRouterFallbacks,
     openRouterAttemptTimeoutMs: config.openRouterAttemptTimeoutMs,
-    serviceTier: config.serviceTier ?? null
+    serviceTier: config.serviceTier ?? null,
+    contentSafetyEnabled: config.contentSafetyEnabled
   };
 }

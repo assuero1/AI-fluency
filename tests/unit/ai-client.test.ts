@@ -8,7 +8,8 @@ const getAiConfig = vi.fn(async () => ({
   chatModel: "test-model",
   modelSource: "env" as const,
   temperature: 0.4,
-  maxTokens: 1200
+  maxTokens: 1200,
+  contentSafetyEnabled: false
 }));
 const fetcher = vi.fn();
 
@@ -35,6 +36,19 @@ afterEach(() => {
 });
 
 describe("createChatCompletion", () => {
+  it('uses a bounded OpenRouter reviewer override without changing other provider defaults', async () => {
+    const defaults=await getAiConfig();
+    getAiConfig.mockResolvedValueOnce({...defaults,provider:'openrouter'});
+    fetcher.mockImplementation(async()=>jsonResponse({choices:[{message:{content:'{"corrections":[]}'}}]}));
+    const reviewed=await createChatCompletion([{role:'user',content:'Correct text.'}],{openRouterModel:'openai/gpt-6-luna',operation:'chat.correction-repair',reasoningEffort:'medium'});
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).model).toBe('openai/gpt-6-luna');
+    expect(reviewed.model).toBe('openai/gpt-6-luna');
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).reasoning).toEqual({effort:'medium'});
+    const normal=await createChatCompletion([{role:'user',content:'Continue.'}],{openRouterModel:'openai/gpt-6-luna'});
+    expect(JSON.parse(fetcher.mock.calls[1][1].body).model).toBe('test-model');
+    expect(normal.model).toBe('test-model');
+  });
+
   it("preserves an aborted response body instead of retrying it as an empty completion", async () => {
     const aborted = new DOMException("Body read deadline exceeded", "AbortError");
     fetcher.mockResolvedValueOnce({ ok: true, headers: new Headers({ "Content-Type": "application/json" }), json: vi.fn().mockRejectedValue(aborted) });
@@ -81,6 +95,29 @@ describe("createChatCompletion", () => {
 });
 
 describe("moderation at completion boundaries", () => {
+  it("skips remote safety moderation by default when contentSafetyEnabled is false", async () => {
+    fetcher.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: "Hola, ¿cómo estás?" } }] }));
+    await expect(createChatCompletion([{ role: "user", content: "Hola" }])).resolves.toMatchObject({ content: "Hola, ¿cómo estás?" });
+    expect(assertContentSafe).not.toHaveBeenCalled();
+  });
+
+  describe("when contentSafetyEnabled is true", () => {
+  beforeEach(async () => {
+    const defaults = await getAiConfig();
+    getAiConfig.mockResolvedValue({ ...defaults, contentSafetyEnabled: true });
+  });
+  afterEach(() => {
+    getAiConfig.mockImplementation(async () => ({
+      provider: "test",
+      baseUrl: "https://ai.example/v1",
+      apiKey: "test-key",
+      chatModel: "test-model",
+      modelSource: "env" as const,
+      temperature: 0.4,
+      maxTokens: 1200,
+      contentSafetyEnabled: false
+    }));
+  });
   it("lets the tutor answer or redirect input and checks only its output", async () => {
     fetcher.mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: "Hablemos de tu trabajo con bodas." } }] }));
     await expect(createChatCompletion([{ role: "user", content: "Trabajo en otro lugar, mi trabajo es película de bodas." }])).resolves.toMatchObject({ content: "Hablemos de tu trabajo con bodas." });
@@ -121,5 +158,6 @@ describe("moderation at completion boundaries", () => {
     fetcher.mockImplementation(async () => jsonResponse({ choices: [{ message: { content: 'unchecked answer' } }] }));
     await expect(createChatCompletion([{ role: 'user', content: 'test' }])).rejects.toMatchObject({ status: 503, message: 'Não foi possível preparar esta resposta. Tente novamente.' });
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   });
 });

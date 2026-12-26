@@ -1,4 +1,16 @@
 export const messages = {
+  "ml.summary.finishing": "Finishing your practice…",
+  "ml.summary.savingPractice": "Saving the conversation and reinforcement for your proposed words.",
+  "ml.summary.teacherFeedback": "Teacher feedback",
+  "ml.summary.assessmentPending": "Preparing your feedback…",
+  "ml.summary.assessmentUnavailable": "Feedback unavailable. Your practice and word reinforcement were saved.",
+  "ml.summary.retryAssessment": "Try feedback again",
+  "ml.summary.practiceSaved": "{minutes} min · Practice saved",
+  "ml.summary.huntNextStep": "Your next step",
+  "ml.summary.huntHeading": "Reinforced words",
+  "ml.summary.huntDescription": "Words chosen before the conversation are reinforced when used correctly.",
+  "ml.summary.huntEmpty": "No chosen words were reinforced in this conversation.",
+
   "ml.detail.generalChatUses": "General chat practice: {count} uses without distinguishing meanings.",
   "ml.summary.hybridHeading": "Save new words",
   "ml.summary.practicedWords": "Words practiced in this conversation",

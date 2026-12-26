@@ -2,11 +2,11 @@ import type { SessionLanguageMetadata } from '@talkito/contracts';
 export const newWordsSessionSizes = [1, 3, 5, 8] as const;
 export type NewWordsSessionSize = (typeof newWordsSessionSizes)[number];
 
-/** Frases por palavra nova (spec 2026-09-01: mais de 5). */
-export const SENTENCES_PER_WORD = 6;
-/** Limites de palavras lexicais por frase (spec: 2 a 6 palavras totais). */
+/** Frases contextuais por palavra nova (enxuto: 3 frases por palavra). */
+export const SENTENCES_PER_WORD = 3;
+/** Limites de palavras lexicais por frase (2 a 10 palavras para frases naturais). */
 export const NEW_WORDS_SENTENCE_MIN_WORDS = 2;
-export const NEW_WORDS_SENTENCE_MAX_WORDS = 6;
+export const NEW_WORDS_SENTENCE_MAX_WORDS = 10;
 
 export type TranslationVerdict = "correct" | "acceptable" | "minor_error" | "incorrect";
 

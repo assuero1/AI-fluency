@@ -1,3 +1,4 @@
+import type { NewConversationVocabularyPolicy } from "./conversation-vocabulary-policy";
 import { countUnassignedWordUses } from './word-usage-metrics';
 import { deriveSenseUsageDates } from "./sense-usage-dates";
 import type { NativeLanguageCode } from "@talkito/contracts";
@@ -5,7 +6,6 @@ import { getLanguageRequest, resolveLanguageContext, assertNewLanguageContentCap
 import { projectSensesForNativeLanguage } from "./sense-localizations";
 import { LanguageContextError } from "./native-language";
 import { matchManualSense } from './manual-sense-match';
-import { assertVerifiedMeanings } from "./meaning-verification";
 import { startConversation } from "./conversations";
 import type { WordFields, WordSenseFields, WordUsageSummaryFields } from "./conversations";
 import { getActiveLanguageProfile, getDailyNewCardsQuota, getSessionUser } from "./profile";
@@ -253,7 +253,9 @@ export async function getWordDetail(wordId: string, options: { includeSenseUsage
   const now = Date.now();
   const [item] = await projectWordItems([toWordListItem(word, records.usageSummaries, now)], scope, [word]);
   const originalSenses = await listSensesByWordIds([word.id]);
-  const projectedSenses = scope.profileId ? await projectSensesForNativeLanguage({ userId: scope.userId, profileId: scope.profileId, words: [word], sensesByWord: originalSenses, nativeLanguageCode: scope.nativeLanguageCode }) : originalSenses;
+  const projectedSenses = scope.profileId && (word.fields.translation_locale ?? "pt-BR") !== scope.nativeLanguageCode
+    ? await projectSensesForNativeLanguage({ userId: scope.userId, profileId: scope.profileId, words: [word], sensesByWord: originalSenses, nativeLanguageCode: scope.nativeLanguageCode })
+    : originalSenses;
   const senseRecords = (projectedSenses.get(word.id) ?? [])
     .sort((left, right) => Number(left.fields.sense_order ?? 1) - Number(right.fields.sense_order ?? 1));
   // Legacy words without senses render through a synthetic item built from the
@@ -280,8 +282,6 @@ export async function addManualWordSense(wordId: string, input: { translation: s
   if (!word || !scope.profileId) throw new LearningStateError("Palavra não encontrada no seu vocabulário ativo.", 404);
 
   const lemma = word.fields.lemma || word.fields.display_text || "";
-  await assertVerifiedMeanings([{ id: word.id, lemma, translation, partOfSpeech: input.partOfSpeech || word.fields.part_of_speech, context: input.exampleSentence }],
-    scope.languageCode, scope.nativeLanguageCode);
   const senseKey = canonicalSenseKey(scope.userId, scope.profileId, lemma, translation);
   const existingSenses = (await listSensesByWordIds([word.id])).get(word.id) ?? [];
   // Duplicate = same normalized translation on this word, whether detected via
@@ -333,7 +333,7 @@ export async function addManualWordSense(wordId: string, input: { translation: s
   return toWordSenseListItem(created, Date.now());
 }
 
-export async function startWordPractice(wordId: string, options: { vocabularyPolicy?: "word-count-new-only-v1" } = {}) {
+export async function startWordPractice(wordId: string, options: { vocabularyPolicy?: NewConversationVocabularyPolicy } = {}) {
   const detail = await getWordDetail(wordId);
   if (!detail) throw new Error("Palavra não encontrada no seu vocabulário ativo.");
 
@@ -354,7 +354,7 @@ export async function startWeakWordsPractice() {
   return startVocabularyConversation(selected, "weak_words");
 }
 
-async function startVocabularyConversation(words: WordListItem[], source: "word" | "weak_words", options: { vocabularyPolicy?: "word-count-new-only-v1" } = {}) {
+async function startVocabularyConversation(words: WordListItem[], source: "word" | "weak_words", options: { vocabularyPolicy?: NewConversationVocabularyPolicy } = {}) {
   const scope = await getWordScope(true);
   const names = words.map((word) => word.displayText).join(", ");
   const title = source === "word" ? `Revisão de vocabulário: ${names}` : `Revisão de palavras fracas: ${names}`;
@@ -370,10 +370,13 @@ async function startVocabularyConversation(words: WordListItem[], source: "word"
     relatedWords: words.map((word) => word.id).join(","),
     difficulty: "B1"
   });
+  const effectivePolicy = options.vocabularyPolicy ?? "hunt-words-only-v1";
   const result = await startConversation({
     topicId: created.topic.id,
     title,
-    ...(options.vocabularyPolicy ? { vocabularyModel: "surface-v1", vocabularyPolicy: options.vocabularyPolicy } : {}),
+    vocabularyModel: "surface-v1",
+    vocabularyPolicy: effectivePolicy,
+    ...(effectivePolicy === "hunt-words-only-v1" ? { huntWordIds: words.map(word => word.id), huntWordCount: words.length } : {}),
     mode: "review_words",
     source: source === "weak_words" ? "weak_words" : "user_custom",
     reason

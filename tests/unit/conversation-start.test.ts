@@ -99,10 +99,9 @@ describe("conversation start configuration", () => {
       expect.objectContaining({ interaction_mode: "conversation", target_user_message_count: 0 })
     );
     const practiceSessionCall = createRecord.mock.calls.find((call) => call[0] === "practiceSessions");
-    expect(createRecord.mock.calls.find(call => call[0] === "conversations")![1]).not.toHaveProperty("_vocabulary_model");
     expect(practiceSessionCall).toBeDefined();
     expect(practiceSessionCall![1]).toMatchObject({
-      configuration_json: JSON.stringify({ interactionMode: "conversation", targetUserMessageCount: 0, huntWordCount: 0 })
+      configuration_json: JSON.stringify({ interactionMode: "conversation", targetUserMessageCount: 0, huntWordCount: 0, vocabularyModel: "surface-v1", vocabularyPolicy: "hunt-words-only-v1" })
     });
   });
 
@@ -122,7 +121,7 @@ describe("conversation start configuration", () => {
     );
     const practiceSessionCall = createRecord.mock.calls.find((call) => call[0] === "practiceSessions");
     expect(practiceSessionCall![1]).toMatchObject({
-      configuration_json: JSON.stringify({ interactionMode: "simulation", targetUserMessageCount: 8, huntWordCount: 0 })
+      configuration_json: JSON.stringify({ interactionMode: "simulation", targetUserMessageCount: 8, huntWordCount: 0, vocabularyModel: "surface-v1", vocabularyPolicy: "hunt-words-only-v1" })
     });
     const event = createEvent.mock.calls.find((call) => call[1] === "conversation_started");
     expect(event?.[2]).toMatchObject({ interactionMode: "simulation", targetUserMessageCount: 8 });

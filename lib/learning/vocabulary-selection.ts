@@ -1,11 +1,12 @@
-import { conversationVocabularyPolicy, WORD_COUNT_NEW_ONLY, type ConversationVocabularyPolicy } from './conversation-vocabulary-policy';
+import { buildHuntCompletion } from '@talkito/contracts';
+import { conversationVocabularyPolicy, WORD_COUNT_NEW_ONLY, HUNT_WORDS_ONLY, type ConversationVocabularyPolicy } from './conversation-vocabulary-policy';
 import type { SurfaceVocabularyCacheScope } from "./surface-vocabulary-cache";
 import { knownVocabularyCreditConfirmed } from "./known-vocabulary-credit";
 import type { VocabularyUsageInput } from "@/lib/supabase/client";
 import { analyzeSurfaceVocabulary } from "./surface-vocabulary";
-export type VocabularyModelOptions = { vocabularyModel?: "surface-v1"; retryUnresolved?: boolean; surfaceScope?: SurfaceVocabularyCacheScope; compact?: boolean };
+export type VocabularyModelOptions = { vocabularyModel?: "surface-v1"; retryUnresolved?: boolean; surfaceScope?: SurfaceVocabularyCacheScope; compact?: boolean; completionPreview?: unknown; confirmedHuntPolicy?: boolean };
 import { createVocabularyTelemetry, currentVocabularyTelemetry, type VocabularyTelemetry } from "./vocabulary-telemetry";
-import { buildChatVocabularyPlan, extractContextualVocabularyCandidates, vocabularyOccurrenceId, isVocabularyInflectionOf, normalizeVocabularySpelling, extractVocabularyOccurrences, parseVocabularyForms, fallbackVocabularyLemma, partitionVocabularyCandidates, type VocabularyCandidate, type ConversationVocabularyInput } from "@talkito/contracts";
+import { parseHuntWords, buildChatVocabularyPlan, extractContextualVocabularyCandidates, vocabularyOccurrenceId, isVocabularyInflectionOf, normalizeVocabularySpelling, extractVocabularyOccurrences, parseVocabularyForms, fallbackVocabularyLemma, partitionVocabularyCandidates, type VocabularyCandidate, type ConversationVocabularyInput } from "@talkito/contracts";
 export { normalizeVocabularySpelling, extractVocabularyOccurrences, extractVocabularyCandidates, extractUserVocabularyCandidates, findChangedOriginalTokens, parseVocabularyForms, fallbackVocabularyLemma } from "@talkito/contracts";
 export type { VocabularyCandidate } from "@talkito/contracts";
 import type { NativeLanguageCode } from "@talkito/contracts";
@@ -288,7 +289,8 @@ export async function groupNewVocabularyCandidates(
 export async function getSelectedVocabularyGroups(conversationId: string, messageId: string, selectedText: string) {
   const context = await getConversation(conversationId);
   if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
-  if (await conversationVocabularyPolicy(context.conversation) === WORD_COUNT_NEW_ONLY) return [];
+  const policy = await conversationVocabularyPolicy(context.conversation);
+  if (policy === WORD_COUNT_NEW_ONLY || policy === HUNT_WORDS_ONLY) return [];
   const message = context.messages.find(item => item.id === messageId);
   if (!message) throw new LearningStateError("Mensagem não encontrada.", 404);
   const language = context.profile?.fields.language_code ?? "en";
@@ -343,6 +345,7 @@ async function vocabularyInputFromContext(context: NonNullable<Awaited<ReturnTyp
   const nativeLanguageCode = readSessionLanguageSnapshot(context.conversation.fields, language).nativeLanguageCode;
   const vocabularyModel = await vocabularyModelForContext(context);
   const vocabularyPolicy = await conversationVocabularyPolicy(context.conversation);
+  if (vocabularyPolicy === HUNT_WORDS_ONLY) return { language, nativeLanguageCode, vocabularyModel, vocabularyPolicy, messages: [], corrections: [], words: [] };
   includeSenses = vocabularyPolicy !== WORD_COUNT_NEW_ONLY && (includeSenses || vocabularyModel === "surface-v1");
   const words = await getTeableClient().listRecordsWhereAll<WordFields>("words", [
     { field: "user_id", value: context.conversation.fields.user_id },
@@ -361,6 +364,7 @@ export async function getConversationVocabularyGroups(conversationId: string, ne
   const context = await getConversation(conversationId);
   if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
   const input = await vocabularyInputFromContext(context, options.includeNewSenses);
+  if (input.vocabularyPolicy === HUNT_WORDS_ONLY) return [] as VocabularyCandidateGroups;
   const senseUsedAt = context.conversation.fields.ended_at || context.conversation.fields.started_at;
   const surface = input.vocabularyModel === "surface-v1";
   options = { ...options, vocabularyModel: surface ? "surface-v1" : undefined, ...(surface ? { surfaceScope: { conversationId, userId: context.conversation.fields.user_id, profileId: context.conversation.fields.language_profile_id } } : {}) };
@@ -516,8 +520,8 @@ export async function saveSelectedVocabulary(conversationId: string, candidateId
 // Known words are credited automatically during practice; the picker remains
 // reserved for additions. Use the same lock and per-conversation summaries so
 // retries and the later manual save cannot count the same occurrences twice.
-export async function recordKnownVocabularyUsage(conversationId: string, options: VocabularyModelOptions = {}) {
-  return withVocabularySaveLock(conversationId, () => persistSelectedVocabulary(conversationId, [], true, options));
+export async function recordKnownVocabularyUsage(conversationId: string, options: VocabularyModelOptions = {}, completedContext?: NonNullable<Awaited<ReturnType<typeof getConversation>>>) {
+  return withVocabularySaveLock(conversationId, () => persistSelectedVocabulary(conversationId, [], true, options, completedContext));
 }
 
 async function withVocabularySaveLock(conversationId: string, operation: () => ReturnType<typeof persistSelectedVocabulary>) {
@@ -535,8 +539,14 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
   const startedAt = Date.now();
   const context = completedContext ?? await getConversation(conversationId);
   if (!context) throw new LearningStateError("Conversa não encontrada.", 404);
-  const surface = await vocabularyModelForContext(context) === "surface-v1";
-  const hybrid = await conversationVocabularyPolicy(context.conversation) === WORD_COUNT_NEW_ONLY;
+  const surface = options.confirmedHuntPolicy || await vocabularyModelForContext(context) === "surface-v1";
+  const policy = options.confirmedHuntPolicy ? HUNT_WORDS_ONLY : await conversationVocabularyPolicy(context.conversation);
+  const huntOnly = policy === HUNT_WORDS_ONLY;
+  const hybrid = policy === WORD_COUNT_NEW_ONLY;
+  // The persisted creation policy also protects direct/stale picker requests.
+  if (huntOnly && !knownOnly) throw new LearningStateError("Esta conversa reforça apenas as palavras propostas no início.", 409);
+  const hunts = huntOnly ? parseHuntWords(context.conversation.fields.hunt_words) : [];
+  if (huntOnly && !hunts.length) return { savedCount: 0, newWordCount: 0, updatedWordCount: 0, rejectedCount: 0, savedWords: [], vocabularyPolicy: HUNT_WORDS_ONLY };
   if (hybrid) options = { ...options, compact: true };
   if (!knownOnly && context.conversation.fields.status !== "completed") {
     throw new LearningStateError("Finalize a conversa antes de salvar palavras.", 409);
@@ -551,24 +561,31 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
     { field: "language_profile_id", value: scope.profileId }
   ];
   const [existingWords, usageSummaries, userRecord] = await Promise.all([
-    client.listRecordsWhereAll<WordFields>("words", scopeFilters),
+    client.listRecordsWhereAll<WordFields>("words", scopeFilters, huntOnly ? { idIn: hunts.map(hunt => hunt.wordId) } : undefined),
     client.listRecordsWhere<WordUsageSummaryFields>("wordUsageSummaries", "conversation_id", conversationId),
-    hybrid ? Promise.resolve(undefined) : client.getRecord<UserFields>("users", scope.userId).catch(() => undefined)
+    hybrid || huntOnly ? Promise.resolve(undefined) : client.getRecord<UserFields>("users", scope.userId).catch(() => undefined)
   ]);
   const timeZone = userRecord?.fields.timezone ?? "UTC";
   const now = new Date().toISOString();
   const reviewDue = new Date(Date.now() + 7 * 86400000).toISOString();
   const scopedWords = existingWords;
-  if (hybrid && knownOnly) {
-    const plan = buildChatVocabularyPlan({ messages: context.messages, corrections: context.corrections, language,
-      knownSpellings: scopedWords.map(word => word.fields.lemma || word.fields.display_text || ''), inventoryVersion: 'server' });
+  if ((hybrid || huntOnly) && knownOnly) {
+    const targetIds = new Set(hunts.map(word => word.wordId));
+    const countedWords = huntOnly ? scopedWords.filter(word => targetIds.has(word.id)) : scopedWords;
+    const localValidation = huntOnly ? buildHuntCompletion({ messages: context.messages, corrections: context.corrections, language, huntWords: hunts.filter(hunt => countedWords.some(word => word.id === hunt.wordId)).map(hunt => ({ ...hunt, lemma: countedWords.find(word => word.id === hunt.wordId)!.fields.lemma || hunt.lemma })) }) : undefined;
+    const plan = localValidation?.plan ?? buildChatVocabularyPlan({ messages: context.messages, corrections: context.corrections, language, knownSpellings: countedWords.map(word => word.fields.lemma || word.fields.display_text || ''), inventoryVersion: 'server' });
+    // The device computes the preview; durable credits are verified against stored messages.
+    const localCountsConfirmed = Boolean(localValidation && JSON.stringify(options.completionPreview) === JSON.stringify(localValidation.preview));
     if (plan.segmentation === 'unsupported') throw new LearningStateError('Não foi possível reconhecer as palavras neste idioma.', 503);
-    const wordsBySpelling = new Map(scopedWords.map(word => [normalizeVocabularySpelling(word.fields.lemma || word.fields.display_text || ''), word]));
+    const wordsBySpelling = new Map(countedWords.map(word => [normalizeVocabularySpelling(word.fields.lemma || word.fields.display_text || ''), word]));
     let savedCount = 0;
     const savedWords: { wordId: string; displayText: string; translation: string; candidateIds: string[] }[] = [];
     const pending: VocabularyUsageInput[] = [];
     const dates = new Map(context.messages.map(row => [row.id, row.fields.created_at]));
     for (const group of plan.known) {
+      // Corrections remain in the chat history; a zero-credit observation must
+      // not create a summary row that the new UI would call reinforced.
+      if (huntOnly && group.eligibleCount === 0) continue;
       const word = wordsBySpelling.get(group.normalized)!;
       const previous = usageSummaries.find(row => row.fields.usage_key === wordUsageKey(word.id, conversationId));
       const occurrences = group.occurrences.map(row => ({ id: row.id, correct: row.eligible }));
@@ -591,7 +608,7 @@ async function persistSelectedVocabulary(conversationId: string, candidateIds: s
         savedCount += Math.max(0, Number(row.fields.observed_count ?? 0) - Number(previous?.fields.observed_count ?? 0));
       }
     }
-    return { savedCount, newWordCount: 0, updatedWordCount: savedWords.length, rejectedCount: 0, savedWords, vocabularyPolicy: WORD_COUNT_NEW_ONLY };
+    return { savedCount, newWordCount: 0, updatedWordCount: savedWords.length, rejectedCount: 0, savedWords, vocabularyPolicy: policy, localCountsConfirmed };
   }
   const allOccurrences = extractVocabularyOccurrences(context.messages, context.corrections, language, nativeLanguageCode);
   const contextualCandidates = extractContextualVocabularyCandidates(context.messages, context.corrections, language, nativeLanguageCode)

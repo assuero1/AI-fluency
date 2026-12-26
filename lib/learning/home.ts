@@ -202,6 +202,7 @@ export async function getHomeData() {
       complete: todayGoal.complete,
       weekConversations,
       weekConversationGoal,
+      reviewQueueCount: dailyQueue ? dailyQueue.dueCount + dailyQueue.newCount : 0,
       trail: {
         newWordsDone: daySummary.newWordsToday > 0,
         conversationDone: daySummary.conversationsToday > 0,

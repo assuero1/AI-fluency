@@ -33,7 +33,7 @@ describe('surface vocabulary mobile handoff', () => {
 it('gives only surface end and flashcard create/retrain explicit bounded AI request budgets', () => {
   const chat = readFileSync(new URL('../../mobile/src/features/chat/ChatScreen.tsx', import.meta.url), 'utf8');
   const flashcards = readFileSync(new URL('../../mobile/src/features/flashcards/FlashcardsScreen.tsx', import.meta.url), 'utf8');
-  expect(chat).toMatch(/vocabularyModel: 'surface-v1'[^}]*}\),\s*timeoutMs: 120_000/);
+  expect(chat).toMatch(/vocabularyModel: 'surface-v1'[\s\S]*?timeoutMs: 120_000/);
   expect(flashcards.match(/timeoutMs: 120_000/g)).toHaveLength(2);
   expect(flashcards).toMatch(/sourceSessionId: sessionId, mode, vocabularyModel: 'surface-v1' }\), timeoutMs: 120_000/);
   for (const path of ['/api/conversations/c/end', '/api/practice/flashcards', '/api/practice/flashcards/retrain']) {

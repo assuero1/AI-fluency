@@ -1,18 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { BookOpen, Home, MessageCircle, Sparkles, UserRound } from "lucide-react";
 import { useUiLanguage, useLearningFetch } from "./LanguageProvider";
+import { TalkitoIcon, type TalkitoIconName } from "./TalkitoIcon";
 
 export type NavKey = "inicio" | "chat" | "palavras" | "novas" | "calendario" | "perfil";
 
-const items = [
-  { key: "inicio" as const, label: "nav.home" as const, href: "/", Icon: Home },
-  { key: "chat" as const, label: "nav.chat" as const, href: "/chat", Icon: MessageCircle },
-  { key: "palavras" as const, label: "nav.words" as const, href: "/palavras", Icon: BookOpen },
-  { key: "novas" as const, label: "nav.new" as const, href: "/palavras/novas", Icon: Sparkles },
-  { key: "perfil" as const, label: "nav.profile" as const, href: "/perfil", Icon: UserRound }
+const items: ReadonlyArray<{
+  key: Exclude<NavKey, "calendario">;
+  label: "nav.home" | "nav.chat" | "nav.words" | "nav.new" | "nav.profile";
+  href: string;
+  icon: TalkitoIconName;
+  accent: string;
+}> = [
+  { key: "inicio", label: "nav.home", href: "/", icon: "home", accent: "#58CC02" },
+  { key: "chat", label: "nav.chat", href: "/chat", icon: "listening-bubble", accent: "#1CB0F6" },
+  { key: "palavras", label: "nav.words", href: "/palavras", icon: "book-open", accent: "#B666FF" },
+  { key: "novas", label: "nav.new", href: "/palavras/novas", icon: "sparkles", accent: "#B666FF" },
+  { key: "perfil", label: "nav.profile", href: "/perfil", icon: "user-round", accent: "#57534E" }
 ];
 
 export function BottomNav({ active }: { active?: NavKey }) {
@@ -45,14 +51,15 @@ export function BottomNav({ active }: { active?: NavKey }) {
 
   return (
     <nav className="bottom-nav" aria-label={t('nav.main')}>
-      {items.map(({ key, label, href, Icon }) => (
+      {items.map(({ key, label, href, icon, accent }) => (
         <Link
           aria-current={active === key ? "page" : undefined}
           className={active === key ? "nav-item active" : "nav-item"}
           href={href}
           key={key}
+          style={{ "--nav-accent": accent } as CSSProperties}
         >
-          <Icon aria-hidden="true" />
+          <TalkitoIcon name={icon} size={24} />
           <span>{t(label)}</span>
           {key === "palavras" && queueBadge > 0 ? <span className="nav-badge" aria-label={t('nav.pendingCards', { count: queueBadge })}>{queueBadge > 9 ? "9+" : queueBadge}</span> : null}
         </Link>

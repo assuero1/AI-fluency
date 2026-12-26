@@ -6,11 +6,14 @@ const root = path.resolve(import.meta.dirname, "../..");
 const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 
 describe("chunky playful redesign contracts", () => {
-  it("loads Nunito via next/font and applies it as the app font", () => {
+  it("loads Fredoka + Nunito via next/font and applies them as the app fonts", () => {
     const layout = read("app/layout.tsx");
     expect(layout).toContain("next/font/google");
+    expect(layout).toContain("Fredoka");
     expect(layout).toContain("Nunito");
+    expect(layout).toContain("--font-fredoka");
     expect(layout).toContain("--font-nunito");
+    expect(read("app/globals.css")).toContain("var(--font-fredoka)");
     expect(read("app/globals.css")).toContain("var(--font-nunito)");
   });
 
@@ -26,7 +29,7 @@ describe("chunky playful redesign contracts", () => {
       "--palavras: #a560ff",
       "--calendario: #ff9600",
       "--progresso: #ffc800",
-      "--neutral: #52667a",
+      "--neutral: #57534e",
       "--danger: #ff4b4b",
       "--border: var(--line)",
       "--primary: var(--section)",
@@ -83,12 +86,21 @@ describe("chunky playful redesign contracts", () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.spin\s*\{[\s\S]*animation-duration: 0\.9s !important;[\s\S]*animation-iteration-count: infinite !important;/);
   });
 
-  it("applies the v2 calm-surface contract (chunk only on primary CTA)", () => {
+  it("applies the Ritmo Tactile Playful 3D surface, botanical icons, and responsive sidebar contract", () => {
     const css = read("app/globals.css");
-    expect(css).toContain("box-shadow: var(--shadow-cta), inset 0 1px 0 rgba(255, 255, 255, .25)");
-    expect(css).toContain("transform: translateY(2px)");
-    expect(css).toContain("box-shadow: var(--shadow-card)");
-    expect(css).toContain("transition:\n    transform var(--motion-press) var(--ease-out)");
+    expect(css).toContain("--bg: #fffbf2");
+    expect(css).toContain("--line: #e8dfce");
+    expect(css).toContain("--line-deep: #e3d7c1");
+    expect(css).toContain("box-shadow: 0 4px 0 var(--line-deep)");
+    expect(css).toContain("transform: translateY(3px)");
+    expect(css).toContain(".desktop-sidebar");
+    expect(read("components/AppShell.tsx")).toContain("<DesktopSidebar");
+    expect(read("components/TalkitoIcon.tsx")).toContain('"home"');
+    expect(read("components/DesktopSidebar.tsx")).toContain("<TalkitoIcon");
+    expect(read("components/BottomNav.tsx")).toContain("<TalkitoIcon");
+    expect(read("components/HomeDashboard.tsx")).not.toContain("<QuestList");
+    expect(read("components/HomeDashboard.tsx")).not.toContain("<PushOptInCard");
+    expect(read("app/chat/page.tsx")).toContain("<ChatStartPageClient");
   });
 
   it("renders a mascot loading scene in the chat instead of static text", () => {

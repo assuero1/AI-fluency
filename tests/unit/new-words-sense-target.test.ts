@@ -42,22 +42,22 @@ describe('new sense teaching targets', () => {
     expect(await generateNewSenseProposal([word], new Map([['bank', [{ ...familiar, fields: { ...familiar.fields, last_rating: 'forgot' } }]]]), 500, 'English', 'B1')).toBeNull();
     expect(ai).not.toHaveBeenCalled();
   });
-  it('carries explicit target meaning and contrast into six contextual exercises', async () => {
-    const texts = ['the bank is near', 'the bank is wide', 'the bank is wet', 'the bank is muddy', 'the bank is soft', 'the bank is green'];
+  it('carries explicit target meaning and contrast into contextual exercises', async () => {
+    const texts = ['the bank is near', 'the bank is wide', 'the bank is wet'];
     ai.mockResolvedValueOnce(answer({ sentences: texts.map(text => ({ text, word: 'bank', translation: 'a margem', supportWords: text.split(' ').filter(x => x !== 'bank').map(text => ({ text, translation: text })) })) }));
     const result = await generateSentencesForWords([{ id: 'target-bank-river', lemma: 'bank', translation: 'margem', knownMeaning: 'banco', kind: 'new_sense' }], ['near', 'wide', 'wet', 'muddy', 'soft', 'green'], 'English', 'B1');
-    expect(result.sentencesByWord.get('target-bank-river')).toHaveLength(6);
+    expect(result.sentencesByWord.get('target-bank-river')).toHaveLength(3);
     expect(ai.mock.calls[0][0][1].content).toContain('margem');
     expect(ai.mock.calls[0][0][1].content).toContain('banco');
     expect(verify).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ translation: 'margem', context: texts[0] })]), 'English', 'pt-BR');
   });
-  it('recovers a missing sixth sense exercise with bounded rejection feedback', async () => {
+  it('recovers a missing third sense exercise with bounded rejection feedback', async () => {
     const sentence = (text: string) => ({ text, word: 'bank', translation: 'a margem', supportWords: text.split(' ').map(text => ({ text, translation: text })) });
-    ai.mockResolvedValueOnce(answer({ sentences: ['the bank is near', 'the bank is wide', 'the bank is wet', 'the bank is muddy', 'the bank is soft'].map(sentence) }))
+    ai.mockResolvedValueOnce(answer({ sentences: ['the bank is near', 'the bank is wide'].map(sentence) }))
       .mockResolvedValueOnce(answer({ sentences: [sentence('the river is near')] }))
       .mockResolvedValueOnce(answer({ sentences: [sentence('the bank is green')] }));
     const result = await generateSentencesForWords([{ id: 'river', lemma: 'bank', translation: 'margem', kind: 'new_sense' }], ['near', 'wide', 'wet', 'muddy', 'soft', 'green'], 'English', 'B1');
-    expect(result.sentencesByWord.get('river')).toHaveLength(6);
+    expect(result.sentencesByWord.get('river')).toHaveLength(3);
     expect(ai).toHaveBeenCalledTimes(3);
     expect(ai.mock.calls[2][0][1].content).toContain('target_occurrences');
     expect(ai.mock.calls[2][0][1].content).toContain('the bank is near');

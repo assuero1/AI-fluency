@@ -85,13 +85,13 @@ function mockScopedReads() {
 }
 
 describe("flashcard attempt persistence and resume", () => {
-  it("does not grade or penalize an answer against an unverified legacy card", async () => {
+  it("grades card attempts directly without blocking on remote AI meaning verification", async () => {
     const reviewer = await import("../../lib/learning/meaning-verification");
-    vi.mocked(reviewer.assertVerifiedMeanings).mockRejectedValueOnce(Object.assign(new Error("Invalid translation"), { status: 422 }));
+    vi.mocked(reviewer.assertVerifiedMeanings).mockClear();
     const { persistFlashcardAttempt } = await import("../../lib/learning/flashcards");
-    await expect(persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "invalid-content-attempt", cardId: cardRecord.id, presentationNumber: 1, userAnswer: "hola" })).rejects.toMatchObject({ status: 422 });
-    expect(recordFlashcardAttemptDurably).not.toHaveBeenCalled();
-    expect(claimFlashcardSessionOperation).not.toHaveBeenCalled();
+    const result = await persistFlashcardAttempt({ sessionId: session.id, clientAttemptId: "direct-attempt-001", cardId: cardRecord.id, presentationNumber: 1, userAnswer: "hola" });
+    expect(result.id).toBe("attempt-1");
+    expect(reviewer.assertVerifiedMeanings).not.toHaveBeenCalled();
   });
 
   beforeEach(() => {
