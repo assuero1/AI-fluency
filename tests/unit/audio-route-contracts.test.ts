@@ -13,7 +13,9 @@ const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
 describe("audio route contracts", () => {
   it("releases the mic route when flashcard dictation ends, errors, or the screen unmounts", () => {
     const trainer = read("components/FlashcardTrainer.tsx");
-    expect(trainer).toContain('import { releaseMicForPlayback } from "@/lib/learning/speech"');
+    expect(trainer).toContain("releaseMicForPlayback");
+    expect(trainer).toContain("prepareRouteNudgeElement");
+    expect(trainer).toContain('@/lib/learning/speech');
     // onend + onerror do ditado e o cleanup de unmount.
     expect(trainer.match(/releaseMicForPlayback\(\)/g)).toHaveLength(3);
   });

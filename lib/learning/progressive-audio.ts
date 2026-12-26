@@ -1,5 +1,5 @@
 import { applyAudioRate } from "./audio-policy";
-import { msUntilAudioRouteRestored } from "./speech";
+import { ensureSpeakerPlaybackRoute, msUntilAudioRouteRestored } from "./speech";
 import { alignWords, hasUsableAlignment, tokenizeForCaptions, type AlignedToken, type WordTimestamp } from "./captions";
 import { claimActiveVoice, createStallTracker, samplePlaybackStall, releaseActiveVoice, unlockAudioForPlayback } from "@/components/voice-shared";
 
@@ -11,11 +11,12 @@ export type PlaybackState = { status: PlaybackStatus; index: number; aligned: Al
 export class ProgressiveAudio {
   private state: PlaybackState = { status: "idle", index: 0, aligned: [], time: 0 };
   private parts = new Map<number, Promise<SpeechPart>>();
+  private blobUrls = new Map<number, string>();
+  private blobFetches = new Set<number>();
   private nextAudio: HTMLAudioElement | null = null;
   private prefetchGeneration = 0;
   private generation = 0;
   private disposed = false;
-  private gap: ReturnType<typeof setTimeout> | undefined;
   private owner = Symbol("progressive-audio");
   private sourceIndex = -1;
   private unlock: ReturnType<typeof unlockAudioForPlayback> | undefined;
@@ -36,13 +37,9 @@ export class ProgressiveAudio {
     applyAudioRate(audio);
     audio.onended = () => {
       if (this.disposed || !["playing", "buffering"].includes(this.state.status)) return;
-      // Só avança depois do ended real; pausas naturais nunca cortam a última sílaba.
+      // Só avança depois do ended real; transição imediata (0ms) sem pausa artificial.
       if (this.state.index + 1 >= options.texts.length) { this.emit({ status: "ended", time: audio.currentTime }); releaseActiveVoice(this.owner); return; }
-      const generation = this.generation;
-      this.emit({ status: "buffering" });
-      this.gap = setTimeout(() => {
-        if (this.generation === generation && !this.disposed) void this.play(this.state.index + 1, 0, false);
-      }, 180);
+      void this.play(this.state.index + 1, 0, false);
     };
     audio.onpause = () => {
       if (!audio.ended && ["playing", "buffering"].includes(this.state.status)) this.pause();
@@ -76,7 +73,6 @@ export class ProgressiveAudio {
 
   private fail(reason: string) {
     ++this.generation;
-    clearTimeout(this.gap);
     this.emit({ status: "error" });
     this.options.audio.pause();
     releaseActiveVoice(this.owner);
@@ -121,10 +117,27 @@ export class ProgressiveAudio {
     if (this.sourceIndex === index) return;
     const audio = this.options.audio;
     this.sourceIndex = index;
-    audio.src = part.audioUrl;
+    audio.src = this.blobUrls.get(index) ?? part.audioUrl;
     audio.load();
     this.emit({ index, time: 0, aligned: [] });
     void this.updateAlignment();
+  }
+
+  private warmBlob(index: number, audioUrl: string) {
+    if (this.blobUrls.has(index) || this.blobFetches.has(index)) return;
+    if (typeof fetch !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+    this.blobFetches.add(index);
+    void fetch(audioUrl)
+      .then((response) => (response.ok ? response.blob() : null))
+      .then((blob) => {
+        if (!blob || this.disposed) return;
+        const objectUrl = URL.createObjectURL(blob);
+        this.blobUrls.set(index, objectUrl);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.blobFetches.delete(index);
+      });
   }
 
   private prefetchNext(index: number) {
@@ -136,6 +149,7 @@ export class ProgressiveAudio {
     if (next >= this.options.texts.length) return;
     void this.load(next).then((part) => {
       if (this.disposed || this.state.index !== index || this.prefetchGeneration !== prefetchGeneration) return;
+      this.warmBlob(next, part.audioUrl);
       const audio = this.options.createAudio?.() ?? new Audio();
       audio.preload = "auto";
       audio.src = part.audioUrl;
@@ -149,24 +163,37 @@ export class ProgressiveAudio {
     claimActiveVoice(this.owner, () => this.pause());
     const refresh = this.state.status === "error";
     const generation = ++this.generation;
-    clearTimeout(this.gap);
     this.startedAt = performance.now();
     this.measured = false;
     this.stall = createStallTracker();
-    this.emit({ status: "loading", index, time });
+    if (gesture) {
+      this.emit({ status: "loading", index, time });
+    } else {
+      this.emit({ index, time });
+    }
     const audio = this.options.audio;
     audio.pause();
     if (gesture) this.unlock = unlockAudioForPlayback(audio);
     try {
       const part = await this.load(index, refresh);
       if (this.disposed || generation !== this.generation) return;
-      if (refresh) this.sourceIndex = -1;
+      if (refresh) {
+        this.sourceIndex = -1;
+        const staleBlob = this.blobUrls.get(index);
+        if (staleBlob && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(staleBlob);
+        }
+        this.blobUrls.delete(index);
+      }
       this.unlock?.cancel();
+      ensureSpeakerPlaybackRoute();
       this.assign(index, part);
       applyAudioRate(audio);
       this.prefetchNext(index);
       const wait = msUntilAudioRouteRestored();
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (this.disposed || generation !== this.generation) return;
+      ensureSpeakerPlaybackRoute();
       if (time > 0) {
         try {
           audio.currentTime = time;
@@ -189,7 +216,6 @@ export class ProgressiveAudio {
 
   pause() {
     ++this.generation;
-    clearTimeout(this.gap);
     this.unlock?.cancel();
     this.emit({ status: "paused", time: this.sourceIndex === this.state.index ? this.options.audio.currentTime : this.state.time });
     this.options.audio.pause();
@@ -217,8 +243,12 @@ export class ProgressiveAudio {
   dispose() {
     this.disposed = true;
     ++this.generation;
-    clearTimeout(this.gap);
     this.unlock?.cancel();
+    if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      for (const blobUrl of this.blobUrls.values()) URL.revokeObjectURL(blobUrl);
+    }
+    this.blobUrls.clear();
+    this.blobFetches.clear();
     const audio = this.options.audio;
     audio.onended = audio.onpause = audio.onwaiting = audio.onplaying = audio.ontimeupdate = audio.onerror = audio.onloadedmetadata = null;
     audio.pause();

@@ -46,7 +46,7 @@ describe("progressive message playback", () => {
     next.resolve(part("Second."));
   });
 
-  it("plays every part exactly once, only after actual ended and a natural pause", async () => {
+  it("plays every part exactly once, seamlessly on ended without artificial gap", async () => {
     const p = setup();
     await p.controller.play(0, 0, false);
     p.audio.currentTime = 1.98;
@@ -54,12 +54,10 @@ describe("progressive message playback", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(p.audio.played).toHaveLength(1);
     p.audio.finish();
-    await vi.advanceTimersByTimeAsync(179);
-    expect(p.audio.played).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(p.state().index).toBe(1);
     p.audio.finish();
-    await vi.advanceTimersByTimeAsync(180);
+    await vi.advanceTimersByTimeAsync(0);
     p.audio.finish();
     expect(p.audio.played).toEqual(["/audio/First..mp3", "/audio/Second..mp3", "/audio/Third..mp3"]);
     expect(p.state().status).toBe("ended");
@@ -89,11 +87,13 @@ describe("progressive message playback", () => {
     expect(p.state().status).toBe("paused");
   });
 
-  it("does not advance during pause in the inter-sentence gap", async () => {
-    const p = setup();
+  it("does not advance when paused while waiting for the next segment", async () => {
+    const second = deferred<SpeechPart>();
+    const p = setup(vi.fn((text: string) => text === "Second." ? second.promise : Promise.resolve(part(text))));
     await p.controller.play(0, 0, false);
     p.audio.finish();
     p.controller.pause();
+    second.resolve(part("Second."));
     await vi.advanceTimersByTimeAsync(500);
     expect(p.audio.played).toHaveLength(1);
   });

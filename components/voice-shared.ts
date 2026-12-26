@@ -1,6 +1,6 @@
 "use client";
 
-import { prepareRouteNudgeElement, silentWavUri } from "@/lib/learning/speech";
+import { ensureSpeakerPlaybackRoute, prepareRouteNudgeElement, silentWavUri } from "@/lib/learning/speech";
 
 type ActiveVoice = { owner: symbol; stop: () => void };
 
@@ -132,6 +132,7 @@ export function unlockAudioForPlayback(audio: HTMLAudioElement): AudioUnlockHand
     // neste mesmo gesto: é ele que devolve o áudio ao alto-falante depois do
     // ditado, quando o play() programático já não tem gesto no iOS.
     prepareRouteNudgeElement();
+    ensureSpeakerPlaybackRoute();
     const position = audio.currentTime;
     const hadSource = Boolean(audio.src);
     if (!hadSource) audio.src = silentWavUri();

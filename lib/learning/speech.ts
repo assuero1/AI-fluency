@@ -1,4 +1,5 @@
 import { translateUi, type InterfaceLocale } from "@talkito/contracts";
+import { suspendUiSoundContext } from "@/lib/client/ui-sound";
 export const speechLocales: Record<string, string> = {
   en: "en-US",
   es: "es-ES",
@@ -102,22 +103,56 @@ export function looksLikeQuestion(value: string, languageCode: string | undefine
 // às vezes ainda saía no auricular. 800ms cobre o caso com folga e só é pago
 // por quem ditou há pouco.
 const AUDIO_ROUTE_RESTORE_MS = 800;
+const ROUTE_RENUDGE_DELAY_MS = 320;
 
 let micReleasedAt = 0;
 let routeNudgeAudio: HTMLAudioElement | null = null;
 let routeNudgePrepared = false;
+let routeRenudgeTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * Marca a liberação do microfone e "acorda" a rota de playback: toca o WAV
- * silencioso no elemento dedicado do nudge (destravado por
- * `prepareRouteNudgeElement`), forçando a AVAudioSession do iOS a sair do modo
- * gravação (auricular) e voltar ao alto-falante antes do próximo TTS. Sem o
- * nudge, a restauração dependia só do wait fixo de `AUDIO_ROUTE_RESTORE_MS` —
- * e às vezes o áudio saía no auricular.
+ * Informa ao navegador (Safari iOS 17+ / WebKit) que o áudio deve sair pela
+ * rota de mídia ("playback" = alto-falante principal), e não pela rota de
+ * comunicação/ligação (auricular).
+ */
+export function setPlaybackAudioSession() {
+  if (typeof navigator === "undefined") return;
+  try {
+    const audioSession = (navigator as Navigator & { audioSession?: { type?: string } }).audioSession;
+    if (audioSession && audioSession.type !== "playback") {
+      audioSession.type = "playback";
+    }
+  } catch {
+    // API ainda experimental fora do Safari 17+; ignorar silenciosamente.
+  }
+}
+
+/**
+ * Garante rota de alto-falante antes de iniciar playback de TTS: suspende
+ * o AudioContext de efeitos sonoros (que poderia segurar PlayAndRecord) e
+ * força navigator.audioSession.type = "playback".
+ */
+export function ensureSpeakerPlaybackRoute() {
+  suspendUiSoundContext();
+  setPlaybackAudioSession();
+}
+
+/**
+ * Marca a liberação do microfone e "acorda" a rota de playback: suspende o
+ * AudioContext de UI, força audioSession = "playback" e toca o WAV silencioso
+ * no elemento dedicado do nudge (imediatamente e após o teardown do
+ * SpeechRecognition) para devolver a saída ao alto-falante principal.
  */
 export function releaseMicForPlayback() {
   micReleasedAt = Date.now();
+  ensureSpeakerPlaybackRoute();
   nudgePlaybackRoute();
+  if (routeRenudgeTimer !== null) clearTimeout(routeRenudgeTimer);
+  routeRenudgeTimer = setTimeout(() => {
+    routeRenudgeTimer = null;
+    ensureSpeakerPlaybackRoute();
+    nudgePlaybackRoute();
+  }, ROUTE_RENUDGE_DELAY_MS);
 }
 
 /**
@@ -129,6 +164,7 @@ export function releaseMicForPlayback() {
  */
 export function prepareRouteNudgeElement() {
   if (typeof window === "undefined" || typeof Audio === "undefined") return;
+  setPlaybackAudioSession();
   if (routeNudgePrepared) return;
   try {
     routeNudgeAudio ??= new Audio();

@@ -22,9 +22,38 @@ export function MessageAudioPlayer(props: MessageAudioPlayerProps) {
   return <SentencePlayer key={`${props.languageCode ?? ""}\n${props.text}`} {...props} />;
 }
 
+const MAX_CONTINUOUS_BUBBLE_CHARS = 950;
+
+/**
+ * Mantém o balão inteiro como um único áudio contínuo quando cabe no limite
+ * do TTS (≤ 950 caracteres — praticamente toda resposta de chat), eliminando
+ * pausas e emendas entre frases e preservando entonação natural. Mensagens
+ * muito longas são agrupadas em blocos grandes de frases completas.
+ */
+function buildPlaybackSegments(text: string): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (clean.length <= MAX_CONTINUOUS_BUBBLE_CHARS) return [clean];
+  const sentences = splitIntoSentences(clean);
+  if (sentences.length <= 1) return sentences;
+  const groups: string[] = [];
+  let current = "";
+  for (const sentence of sentences) {
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (candidate.length <= MAX_CONTINUOUS_BUBBLE_CHARS) {
+      current = candidate;
+    } else {
+      if (current) groups.push(current);
+      current = sentence;
+    }
+  }
+  if (current) groups.push(current);
+  return groups;
+}
+
 function SentencePlayer({ text, languageCode, showTranscript, preload = false }: MessageAudioPlayerProps) {
   const { t } = useUiLanguage();
-  const lines = useMemo(() => splitIntoSentences(text), [text]);
+  const lines = useMemo(() => buildPlaybackSegments(text), [text]);
   const [state, setState] = useState<PlaybackState>({ status: "idle", index: 0, aligned: [], time: 0 });
   const player = useRef<ProgressiveAudio | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);

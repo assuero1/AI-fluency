@@ -1,4 +1,24 @@
 let ctx: AudioContext | null = null;
+let autoSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Suspende o AudioContext global de efeitos sonoros.
+ * No iOS Safari / Android WebKit, manter um AudioContext em estado "running"
+ * impede o SO de reverter a AVAudioSession de PlayAndRecord (auricular) para
+ * Playback (alto-falante) após o uso do microfone (SpeechRecognition).
+ */
+export function suspendUiSoundContext() {
+  if (autoSuspendTimer !== null) {
+    clearTimeout(autoSuspendTimer);
+    autoSuspendTimer = null;
+  }
+  if (!ctx || ctx.state !== "running") return;
+  try {
+    void ctx.suspend().catch(() => undefined);
+  } catch {
+    // Best-effort.
+  }
+}
 
 export const SOUND_NAMES = [
   "button",
@@ -82,6 +102,7 @@ export function playSound(name: SoundName) {
     ctx ??= new Ctx();
     if (ctx.state === "suspended") void ctx.resume();
     const now = ctx.currentTime;
+    let maxEndOffset = 0;
     for (const note of spec.notes) {
       const gain = ctx.createGain();
       const start = now + note.startAt;
@@ -95,7 +116,13 @@ export function playSound(name: SoundName) {
       osc.connect(gain);
       osc.start(start);
       osc.stop(start + note.duration + 0.02);
+      maxEndOffset = Math.max(maxEndOffset, note.startAt + note.duration);
     }
+    if (autoSuspendTimer !== null) clearTimeout(autoSuspendTimer);
+    autoSuspendTimer = setTimeout(() => {
+      autoSuspendTimer = null;
+      suspendUiSoundContext();
+    }, Math.ceil((maxEndOffset + 0.35) * 1000));
   } catch {
     // Som é cosmético: qualquer falha (ex.: AudioContext bloqueado) é silenciosa.
   }

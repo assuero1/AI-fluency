@@ -168,9 +168,20 @@ describe("route nudge element", () => {
       expect(element.muted).toBe(false);
       expect(element.src).toBe(silentWavUri());
       expect(speech.msUntilAudioRouteRestored()).toBe(800);
+      // Re-dispara o nudge após o teardown nativo do microfone (~320ms).
+      vi.advanceTimersByTime(320);
+      expect(element.playCount).toBe(playsAfterPrepare + 2);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sets navigator.audioSession.type to playback when supported", async () => {
+    const audioSession = { type: "play-and-record" };
+    vi.stubGlobal("navigator", { audioSession });
+    const speech = await freshSpeech();
+    speech.ensureSpeakerPlaybackRoute();
+    expect(audioSession.type).toBe("playback");
   });
 
   it("still attempts a best-effort nudge on a fresh element without preparation", async () => {

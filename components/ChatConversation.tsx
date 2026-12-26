@@ -26,10 +26,10 @@ import { burstConfetti } from "@/lib/client/confetti";
 import type { ConversationFields, CorrectionFields, MessageFields, WordFields } from "@/lib/learning/conversations";
 import type { SelectionExplanation } from "@/lib/learning/selection-explanation";
 import { resolveSelectionState } from "@/lib/learning/selection-ui";
-import { joinSpeechSegments, releaseMicForPlayback, speechLocale, speechRecognitionErrorMessage } from "@/lib/learning/speech";
+import { joinSpeechSegments, prepareRouteNudgeElement, releaseMicForPlayback, speechLocale, speechRecognitionErrorMessage } from "@/lib/learning/speech";
 import { computeActiveElapsedSeconds } from "@/lib/learning/chat-elapsed";
 import type { TeableRecord } from "@/lib/supabase/client";
-import { playSound } from "@/lib/client/ui-sound";
+import { playSound, suspendUiSoundContext } from "@/lib/client/ui-sound";
 import { vibrate } from "@/lib/client/haptics";
 import { getMessageGoalProgress, InteractionMode, MAX_USER_MESSAGE_LENGTH, normalizeStoredInteractionMode } from "@/lib/learning/chat-contracts";
 
@@ -345,6 +345,9 @@ export function ChatConversation({
     speechPolishRef.current = null;
     setIsPolishingSpeech(false);
 
+    // Destrava o elemento de nudge dentro do gesto de envio para garantir
+    // restauração da rota ao alto-falante após qualquer ditado.
+    prepareRouteNudgeElement();
     if (isListening) {
       suppressSpeechCommitRef.current = true;
       listeningDesiredRef.current = false;
@@ -530,6 +533,11 @@ export function ChatConversation({
   function toggleNativeSpeechRecognition() {
     if (isSending) return;
 
+    // Destrava o elemento de nudge dentro deste gesto do usuário e suspende
+    // o AudioContext de UI para não prender a AVAudioSession no auricular.
+    prepareRouteNudgeElement();
+    suspendUiSoundContext();
+
     if (isListening) {
       listeningDesiredRef.current = false;
       recognitionRef.current?.stop();
@@ -584,6 +592,7 @@ export function ChatConversation({
       setIsListening(false);
       const message = speechRecognitionErrorMessage(event.error, locale);
       if (message) setError(message);
+      finishRecognitionSession();
     };
 
     recognition.onend = () => {

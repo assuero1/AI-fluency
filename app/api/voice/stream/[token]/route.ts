@@ -11,7 +11,7 @@ export async function GET(_request: Request, context: { params: Promise<{ token:
       headers: {
         "Content-Type": result.contentType,
         "Content-Disposition": `inline; filename="talkito.${result.outputFormat}"`,
-        "Cache-Control": "private, no-store, max-age=0"
+        "Cache-Control": "private, max-age=300"
       }
     });
   } catch (error) {

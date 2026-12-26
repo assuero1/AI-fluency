@@ -11,8 +11,8 @@ import { TalkitoIcon } from "./TalkitoIcon";
 import { compareAnswerForCard } from "@/lib/learning/flashcard-answer";
 import { advanceFlashcardQueue, createFlashcardQueue, selectNextQueueItem, rebuildFlashcardQueue } from "@/lib/learning/flashcard-queue";
 import type { AnswerMatch, DailyQueueSummary, Flashcard, FlashcardAnswer, FlashcardCriterion, FlashcardPracticeResult, FlashcardQueueKind, QueueItem } from "@/lib/learning/flashcard-contracts";
-import { releaseMicForPlayback } from "@/lib/learning/speech";
-import { playSound } from "@/lib/client/ui-sound";
+import { prepareRouteNudgeElement, releaseMicForPlayback } from "@/lib/learning/speech";
+import { playSound, suspendUiSoundContext } from "@/lib/client/ui-sound";
 import { vibrate } from "@/lib/client/haptics";
 import { comboAfterAnswer, comboSoundForStreak, initialComboState, type ComboState } from "@/lib/client/combo-tracker";
 import { BackButton } from "./BackButton";
@@ -300,6 +300,8 @@ export function FlashcardTrainer() {
   }
 
   function toggleSpeech() {
+    prepareRouteNudgeElement();
+    suspendUiSoundContext();
     if (listening) { recognitionRef.current?.stop(); return; }
     const speechWindow = window as typeof window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
     const Constructor = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
